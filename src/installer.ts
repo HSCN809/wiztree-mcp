@@ -58,15 +58,34 @@ export function getClientTargets(): ClientTarget[] {
 
 function updateTomlCodex(filePath: string, serverEntryPath: string, remove: boolean): boolean {
   if (!fs.existsSync(filePath)) return false;
-  let content = fs.readFileSync(filePath, 'utf-8');
-  const escapedPath = serverEntryPath.replace(/\\/g, '\\\\');
-  const sectionRegex = /\[mcp_servers\.wiztree\][^\[]*/g;
+  const raw = fs.readFileSync(filePath, 'utf-8');
+  const lines = raw.split(/\r?\n/);
+  const filtered: string[] = [];
+  let inWiztreeSection = false;
 
-  content = content.replace(sectionRegex, '').trimEnd() + '\n';
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      if (trimmed === '[mcp_servers.wiztree]') {
+        inWiztreeSection = true;
+        continue;
+      } else {
+        inWiztreeSection = false;
+      }
+    }
+
+    if (inWiztreeSection || trimmed.includes('wiztree-mcp')) {
+      continue;
+    }
+
+    filtered.push(line);
+  }
+
+  let content = filtered.join('\n').trimEnd() + '\n';
 
   if (!remove) {
-    const snippet = `\n[mcp_servers.wiztree]\ncommand = "node"\nargs = [ "${escapedPath}" ]\n`;
-    content += snippet;
+    const escapedPath = serverEntryPath.replace(/\\/g, '\\\\');
+    content += `\n[mcp_servers.wiztree]\ncommand = "node"\nargs = [ "${escapedPath}" ]\n`;
   }
 
   fs.writeFileSync(filePath, content, 'utf-8');

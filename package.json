@@ -1,6 +1,6 @@
 {
   "name": "wiztree-mcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "High-performance Model Context Protocol (MCP) server for WizTree with autonomous disk forensics and multi-IDE auto-installer",
   "type": "module",
   "main": "./dist/index.js",
@@ -42,7 +42,7 @@
     "zcode",
     "command-code"
   ],
-  "author": "Hüseyin Berat Özen",
+  "author": "Huseyin Berat Ozen",
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.6.1",
