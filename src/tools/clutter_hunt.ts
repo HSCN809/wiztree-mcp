@@ -1,5 +1,6 @@
 import { WizTreeService } from '../wiztree.js';
 import { formatBytes, daysBetween } from '../utils.js';
+import * as os from 'os';
 
 export interface ClutterCandidate {
   path: string;
@@ -22,7 +23,7 @@ export interface ClutterCandidate {
 
 export async function handleClutterHunt(
   wiztree: WizTreeService,
-  targetPath: string = 'C:\\Users',
+  targetPath: string = process.env.USERPROFILE || os.homedir(),
   minSizeMb: number = 20,
   limit: number = 30
 ) {

@@ -167,7 +167,7 @@ server.tool(
     try {
       const res = await handleClutterHunt(
         wiztree,
-        targetPath || 'C:\\Users',
+        targetPath || process.env.USERPROFILE || 'C:\\Users',
         minSizeMb ?? 20,
         limit ?? 30
       );

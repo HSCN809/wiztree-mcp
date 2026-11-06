@@ -29,12 +29,16 @@ export class WizTreeService {
   }
 
   private resolveWizTreePath(): string | null {
+    const pf = process.env.ProgramFiles || 'C:\\Program Files';
+    const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const localApp = process.env.LOCALAPPDATA || '';
+
     const candidates = [
       process.env.WIZTREE_EXE,
-      'C:\\Program Files\\WizTree\\WizTree64.exe',
-      'C:\\Program Files (x86)\\WizTree\\WizTree.exe',
-      'C:\\Program Files\\WizTree\\WizTree.exe',
-      path.join(process.env.LOCALAPPDATA || '', 'Programs', 'WizTree', 'WizTree64.exe'),
+      path.join(pf, 'WizTree', 'WizTree64.exe'),
+      path.join(pf, 'WizTree', 'WizTree.exe'),
+      path.join(pf86, 'WizTree', 'WizTree.exe'),
+      path.join(localApp, 'Programs', 'WizTree', 'WizTree64.exe'),
     ].filter((p): p is string => Boolean(p));
 
     for (const p of candidates) {
