@@ -117,9 +117,10 @@ node dist/index.js uninstall
 
 ## 🤖 Example Prompts for Your AI
 
-- *"C diskimde en çok yer kaplayan klasörlerin röntgenini çek."*
-- *"Geliştirme projelerimde artık kullanmadığım büyük node_modules ve build çıktılarını bulup güven skorlarıyla listele."*
-- *"İndirilenler klasöründe 3 aydır dokunulmamış 100 MB üzeri dosyaları ve uzantı dağılımını göster."*
+- *"Take an X-ray of my C: drive and show the top storage-consuming directories."*
+- *"Hunt down dormant node_modules and stale build artifacts across my projects, and rank them with confidence scores."*
+- *"Inspect my Downloads folder for files over 100 MB untouched for 90 days, and break down storage by file extension."*
+- *"Scan C:\Users for clutter and suggest safe cleanup targets with reclaimable space estimates."*
 
 ---
 
