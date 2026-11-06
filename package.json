@@ -7,11 +7,17 @@
   "bin": {
     "wiztree-mcp": "./dist/index.js"
   },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "build": "tsup",
     "watch": "tsup --watch",
     "serve": "node dist/index.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run build"
   },
   "keywords": [
     "mcp",
@@ -22,7 +28,10 @@
     "ai-agent",
     "cursor",
     "claude",
-    "antigravity"
+    "antigravity",
+    "codex",
+    "opencode",
+    "zcode"
   ],
   "author": "Hüseyin Berat Özen",
   "license": "MIT",
