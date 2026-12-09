@@ -130,10 +130,12 @@ export class WizTreeService {
         reject(err);
       });
 
-      proc.on('close', (code) => {
+      proc.on('close', (code, signal) => {
         clearTimeout(timer);
-        if (code === 0 || code === null) {
+        if (code === 0) {
           resolve();
+        } else if (code === null) {
+          reject(new Error(`WizTree was terminated by signal ${signal}`));
         } else {
           reject(new Error(`WizTree exited with error code ${code}`));
         }
@@ -149,7 +151,7 @@ export class WizTreeService {
     }
 
     if (!fs.existsSync(filePath)) {
-      return [];
+      throw new Error(`WizTree finished but did not produce the CSV export: ${filePath}`);
     }
 
     const content = fs.readFileSync(filePath, 'utf-8');
