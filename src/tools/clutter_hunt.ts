@@ -178,10 +178,20 @@ export async function handleClutterHunt(
     }
   }
 
-  // Deduplicate and sort by size descending
-  const unique = Array.from(new Map(candidates.map((c) => [c.path.toLowerCase(), c])).values())
-    .sort((a, b) => b.sizeBytes - a.sizeBytes)
-    .slice(0, limit);
+  // Deduplicate and sort by size descending (parents before children on equal size)
+  const sorted = Array.from(new Map(candidates.map((c) => [c.path.toLowerCase(), c])).values())
+    .sort((a, b) => b.sizeBytes - a.sizeBytes || a.path.length - b.path.length);
+
+  // Drop candidates inside an already kept folder: its size already includes them.
+  const unique: ClutterCandidate[] = [];
+  const keptFolders: string[] = [];
+  for (const c of sorted) {
+    const lower = c.path.toLowerCase();
+    if (keptFolders.some((f) => lower.startsWith(f))) continue;
+    unique.push(c);
+    if (c.isFolder) keptFolders.push(lower.endsWith('\\') ? lower : lower + '\\');
+    if (unique.length >= limit) break;
+  }
 
   const totalReclaimableBytes = unique.reduce((acc, cur) => acc + cur.sizeBytes, 0);
 

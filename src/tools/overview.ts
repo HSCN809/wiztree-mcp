@@ -5,7 +5,7 @@ export async function handleOverview(
   wiztree: WizTreeService,
   drive: string = 'C:'
 ) {
-  const normDrive = drive.trim().toUpperCase().replace(/[\/\\]+$/, '');
+  const normDrive = drive.trim().toUpperCase().replace(/[:\/\\]+$/, '');
   const driveArg = `${normDrive}:`;
 
   // Single scan with depth 1 gives drive summary AND top root folders
@@ -15,12 +15,11 @@ export async function handleOverview(
     exportFiles: false,
     exportFolders: true,
     sortBy: 1,
-    timeoutMs: 60000,
   });
 
   if (records.length === 0) {
     return {
-      drive: normDrive,
+      drive: driveArg,
       message: 'No records returned from drive scan.',
     };
   }

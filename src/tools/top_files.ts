@@ -17,12 +17,14 @@ export async function handleTopFiles(
     exportFolders: false,
     filter,
     filterExclude,
-    sortBy: 1, // size descending
+    sortBy: 1,
   });
 
   const minSizeBytes = minSizeMb * 1024 * 1024;
+  // WizTree's sortBy only orders within each folder, so sort the files globally here.
   const filtered = records
     .filter((r) => !r.isFolder && r.sizeBytes >= minSizeBytes)
+    .sort((a, b) => b.sizeBytes - a.sizeBytes)
     .slice(0, limit)
     .map((r) => ({
       path: r.fileName,
