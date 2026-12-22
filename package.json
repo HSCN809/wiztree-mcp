@@ -1,7 +1,7 @@
 {
   "name": "wiztree-mcp",
   "version": "2.0.0",
-  "description": "High-performance Model Context Protocol (MCP) server for WizTree with autonomous disk forensics and multi-IDE auto-installer",
+  "description": "MCP server that lets AI assistants find what fills your Windows disk and what you no longer use. Powered by WizTree.",
   "type": "module",
   "main": "./dist/index.js",
   "engines": {
@@ -36,9 +36,14 @@
   },
   "keywords": [
     "mcp",
+    "mcp-server",
     "model-context-protocol",
     "wiztree",
+    "windows",
     "disk-analyzer",
+    "disk-space",
+    "disk-usage",
+    "disk-cleanup",
     "storage",
     "ai-agent",
     "cursor",

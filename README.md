@@ -5,7 +5,7 @@
 [![GitHub Repository](https://img.shields.io/badge/GitHub-HSCN809%2Fwiztree--mcp-black)](https://github.com/HSCN809/wiztree-mcp)
 
 > **Disk Analysis & Storage Cleanup MCP Server for AI Coding Assistants**  
-> Powered by [WizTree](https://diskanalyzer.com/).
+> Powered by [WizTree](https://diskanalyzer.com/). This is an independent project, not affiliated with or endorsed by the makers of WizTree.
 
 A Model Context Protocol (MCP) server that lets AI agents see what fills your disk, explore folders, and find what has not been used for a long time. It only reads file names, sizes and dates; it never opens, changes or deletes your files.
 
@@ -41,7 +41,7 @@ A Model Context Protocol (MCP) server that lets AI agents see what fills your di
 
 ## 🚀 Quick Start & Installation
 
-You have two easy ways to set up `wiztree-mcp`:
+You have three ways to set up `wiztree-mcp`:
 
 ### Method 1: Instant Global Install via `npx` (Recommended)
 
@@ -127,6 +127,12 @@ Notes:
 - `limit` is 1–100. Totals always cover every match, including those not shown.
 - `filter` and `filterExclude` take patterns separated by `|`, such as `*.iso|*\Backup\*`.
 - The scan result is a temporary file that can reach several hundred MB on a large drive. It is deleted after 10 minutes or when the server exits.
+
+### Upgrading from 1.x
+
+- `wiztree_overview` was removed. Use `wiztree_drill_down` with the drive itself, such as `C:\`.
+- `wiztree_clutter_hunt` was removed. Use `wiztree_find_stale`, which goes by dates instead of a built-in list of folder names.
+- `wiztree_find_stale` now returns `folders` and `largeFiles` instead of `files`.
 
 ---
 
