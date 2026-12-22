@@ -60,12 +60,18 @@ export class SizeTotals implements Sized {
     this.allocatedBytes += item.allocatedBytes;
   }
 
+  merge(other: SizeTotals): void {
+    this.count += other.count;
+    this.sizeBytes += other.sizeBytes;
+    this.allocatedBytes += other.allocatedBytes;
+  }
+
   summary() {
     return { count: this.count, ...sizeFields(this) };
   }
 }
 
-/** Keeps only the largest items in memory while records are streamed, but totals all of them. */
+/** Keeps only the items that take the most disk space while records are streamed, but totals all of them. */
 export class LargestItems<T extends Sized> {
   readonly totals = new SizeTotals();
   private items: T[] = [];
@@ -79,7 +85,7 @@ export class LargestItems<T extends Sized> {
   }
 
   toArray(): T[] {
-    return this.items.sort((a, b) => b.sizeBytes - a.sizeBytes).slice(0, this.limit);
+    return this.items.sort((a, b) => b.allocatedBytes - a.allocatedBytes || b.sizeBytes - a.sizeBytes).slice(0, this.limit);
   }
 
   notShown() {
@@ -90,6 +96,24 @@ export class LargestItems<T extends Sized> {
     rest.allocatedBytes = this.totals.allocatedBytes - shown.reduce((sum, i) => sum + i.allocatedBytes, 0);
     return rest.summary();
   }
+}
+
+/** Tells whether a file was neither modified nor accessed for daysOld days; an unknown modification date counts as recent. */
+export function createStaleCheck(daysOld: number, useLastAccess: boolean) {
+  // Dates are compared as text because parsing millions of them takes far longer.
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const d = new Date(Date.now() - daysOld * 24 * 60 * 60 * 1000);
+  const time = [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':');
+  const cutoff = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())} ${time}`;
+  const isOld = (date: string) => date.slice(0, 4) + date.slice(5, 7) + date.slice(8) <= cutoff;
+  return (r: { modified: string; accessed?: string }): boolean =>
+    r.modified !== '' && isOld(r.modified) && (!useLastAccess || !r.accessed || isOld(r.accessed));
+}
+
+export function staleBasis(lastAccessTracked: boolean): string {
+  return lastAccessTracked
+    ? 'last modified and last accessed dates'
+    : 'last modified date only, because Windows does not record last access on this PC';
 }
 
 export function daysBetween(dateStr: string): number {

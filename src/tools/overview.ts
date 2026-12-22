@@ -48,7 +48,7 @@ export async function handleOverview(
     ...sizeFields(r),
     fileCount: r.files,
     subfolderCount: r.folders,
-    percentOfUsedDisk: percentOf(r.sizeBytes, used),
+    percentOfUsedDisk: percentOf(r.allocatedBytes, used),
     lastModified: r.modified,
   }));
 
@@ -57,6 +57,6 @@ export async function handleOverview(
     drive: summary,
     topRootFolders: rootItems,
     rootFoldersNotShown: largest.notShown(),
-    hint: 'Use wiztree_drill_down to see what is inside a folder, or wiztree_find_stale to see what has not been used for a long time.',
+    hint: 'Use wiztree_drill_down to see what is inside a folder and how much of each subfolder is stale, or wiztree_find_stale to see what has not been used for a long time.',
   };
 }

@@ -35,7 +35,7 @@ export async function handleExtensionStats(
       extension: e.extension,
       fileCount: e.count,
       ...sizeFields(e),
-      percentage: percentOf(e.sizeBytes, total.sizeBytes),
+      percentage: percentOf(e.allocatedBytes, total.allocatedBytes),
     })),
   };
 }

@@ -1,6 +1,6 @@
 import { ScanControl, WizTreeService } from '../wiztree.js';
 import { WizTreeRecord } from '../types.js';
-import { daysBetween, LargestItems, sizeFields, SizeTotals } from '../utils.js';
+import { createStaleCheck, daysBetween, LargestItems, sizeFields, SizeTotals, staleBasis } from '../utils.js';
 
 /** Stale files with the newest dates among them; WizTree dates sort as text. */
 class StaleGroup extends SizeTotals {
@@ -20,9 +20,7 @@ class StaleGroup extends SizeTotals {
   }
 
   merge(other: StaleGroup): void {
-    this.count += other.count;
-    this.sizeBytes += other.sizeBytes;
-    this.allocatedBytes += other.allocatedBytes;
+    super.merge(other);
     this.keepNewest(other.newestModified, other.newestAccessed);
   }
 
@@ -50,6 +48,7 @@ export async function handleStaleFiles(
 ) {
   const minSizeBytes = minSizeMb * 1024 * 1024;
   const lastAccessTracked = await wiztree.isLastAccessTracked();
+  const isStale = createStaleCheck(daysOld, lastAccessTracked);
 
   const staleFiles = new SizeTotals();
   const largestFiles = new LargestItems<WizTreeRecord>(limit);
@@ -88,8 +87,7 @@ export async function handleStaleFiles(
 
     const folder = open.at(-1);
     if (folder) folder.directFiles++;
-    if (daysBetween(r.modified) < daysOld) return;
-    if (lastAccessTracked && r.accessed && daysBetween(r.accessed) < daysOld) return;
+    if (!isStale(r)) return;
     staleFiles.add(r);
     folder?.everything.addFile(r);
     folder?.direct.addFile(r);
@@ -102,9 +100,7 @@ export async function handleStaleFiles(
     scannedPath: targetPath,
     daysOldThreshold: daysOld,
     lastAccessTracked,
-    staleBasedOn: lastAccessTracked
-      ? 'last modified and last accessed dates'
-      : 'last modified date only, because Windows does not record last access on this PC',
+    staleBasedOn: staleBasis(lastAccessTracked),
     allStaleFiles: staleFiles.summary(),
     folders: largestFolders.toArray().map((g) => ({
       path: g.folder.fileName,

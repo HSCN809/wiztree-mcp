@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { removeOrphanedExports, WizTreeService } from '../node_modules/.cache/test/wiztree.js';
-import { createPathFilter, LargestItems } from '../node_modules/.cache/test/utils.js';
+import { createPathFilter, createStaleCheck, LargestItems } from '../node_modules/.cache/test/utils.js';
 import { handleOverview } from '../node_modules/.cache/test/tools/overview.js';
 import { handleDrillDown } from '../node_modules/.cache/test/tools/drill_down.js';
 import { handleTopFiles } from '../node_modules/.cache/test/tools/top_files.js';
@@ -283,6 +283,46 @@ test('stale files are grouped by folder, each file counted once', async () => {
   // Deleting C:\\old\\a would also delete the excluded file.
   const excluded = await handleStaleFiles(service, 'C:\\old', 0, 90, 25, '*\\2');
   assert.ok(excluded.folders.every((f) => f.stale.startsWith('only')));
+});
+
+test('drill down shows the stale share of every subfolder', async () => {
+  respond = async () =>
+    csvOf(
+      folder('C:\\', 400 * MB, 4, 3, ',1,1,1,0'),
+      folder('C:\\env\\', 300 * MB, 3, 1),
+      folder('C:\\env\\deep\\', 200 * MB, 2, 0),
+      file('C:\\env\\deep\\1', 150 * MB),
+      file('C:\\env\\deep\\2', 50 * MB, recent),
+      file('C:\\env\\3', 100 * MB),
+      folder('C:\\phone\\', 900 * MB, 1, 0).replace(`,${900 * MB + 1},`, ',0,'),
+      file('C:\\phone\\4', 900 * MB, recent).replace(`,${900 * MB + 1},`, ',0,'),
+    );
+  const top = await handleDrillDown(service, 'C:\\');
+  assert.deepEqual(top.items.map((i) => [i.name, i.staleFiles]), [['C:\\env\\', 2], ['C:\\phone\\', 0]]);
+  assert.equal(top.items[0].staleAllocatedBytes, 250 * MB + 2);
+  assert.equal(top.staleFiles, 2);
+
+  const env = await handleDrillDown(service, 'C:\\env');
+  assert.deepEqual(env.items.map((i) => [i.name, i.staleFiles ?? i.stale]), [['C:\\env\\deep\\', 1], ['C:\\env\\3', true]]);
+  const all = await handleDrillDown(service, 'C:\\', 0, 20, {}, 100000);
+  assert.equal(all.items.length, 7);
+  assert.equal(all.staleFiles, 0);
+});
+
+test('stale check follows the exact age limit', () => {
+  const at = (msAgo) => {
+    const d = new Date(Date.now() - msAgo);
+    return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace('T', ' ');
+  };
+  const isStale = createStaleCheck(90, true);
+  const limit = 90 * 86400000;
+  for (const sep of ['.', '-', '/']) {
+    const date = (ms) => at(ms).replaceAll('-', sep);
+    assert.equal(isStale({ modified: date(limit + 5000) }), true, sep);
+    assert.equal(isStale({ modified: date(limit - 5000) }), false, sep);
+    assert.equal(isStale({ modified: date(limit + 5000), accessed: date(limit - 5000) }), false, sep);
+  }
+  assert.equal(isStale({ modified: '' }), false);
 });
 
 test('only existing folders on local drives are scanned', async () => {

@@ -110,7 +110,7 @@ node dist/index.js uninstall
 | :--- | :--- | :--- |
 | **`wiztree_list_drives`** | – | Local drives with capacity, free space and the time of the last full scan. Does not scan. |
 | **`wiztree_overview`** | `drive="C:"` | High-level disk capacity, free space, and largest top-level root folders. |
-| **`wiztree_drill_down`** | `folderPath, depth=1, limit=20` | Explore subfolders and files level-by-level with sizes and item counts. |
+| **`wiztree_drill_down`** | `folderPath, depth=1, limit=20, daysOld=90` | Explore subfolders and files level-by-level with sizes, item counts and how much of each subfolder is unused. |
 | **`wiztree_top_files`** | `targetPath, minSizeMb=50, filter, filterExclude, limit=25` | Pinpoint the heaviest files matching patterns (e.g. `*.iso\|*.mp4`). |
 | **`wiztree_extension_stats`**| `targetPath, limit=15` | Breakdown of disk consumption by file extension. |
 | **`wiztree_find_stale`** | `targetPath, minSizeMb=100, daysOld=90, limit=25, filterExclude` | Folders and files neither modified nor accessed for `daysOld` days. Folders count files of any size; `minSizeMb` applies only to the list of single files. |
@@ -124,6 +124,7 @@ Notes:
 
 - Only folders on local drives are scanned; network paths are rejected.
 - A normal scan leaves out folders that Windows protects; a fast scan includes them.
+- Results are sorted by the disk space they take, so files that exist only online come last.
 - `limit` is 1–100. Totals always cover every match, including those not shown.
 - `filter` and `filterExclude` take patterns separated by `|`, such as `*.iso|*\Backup\*`.
 - The scan result is a temporary file that can reach several hundred MB on a large drive. It is deleted after 10 minutes or when the server exits.

@@ -1,21 +1,48 @@
 import { ScanControl, WizTreeService } from '../wiztree.js';
 import { WizTreeRecord } from '../types.js';
-import { LargestItems, percentOf, sizeFields } from '../utils.js';
+import { createStaleCheck, formatBytes, LargestItems, percentOf, sizeFields, SizeTotals, staleBasis } from '../utils.js';
+
+interface FolderItem extends WizTreeRecord {
+  stale: SizeTotals; // stale files at any depth below the folder
+}
+
+type Item = FolderItem | (WizTreeRecord & { stale: boolean });
 
 export async function handleDrillDown(
   wiztree: WizTreeService,
   folderPath: string,
   depth: number = 1,
   limit: number = 20,
-  control: ScanControl = {}
+  control: ScanControl = {},
+  daysOld: number = 90
 ) {
-  // The scanned folder itself is the first record.
-  let parent: WizTreeRecord | undefined;
-  const largest = new LargestItems<WizTreeRecord>(limit);
-  const { scannedAt } = await wiztree.scan({ ...control, targetPath: folderPath, maxDepth: depth }, (r) => {
-    if (parent) largest.add(r);
-    else parent = r;
+  const lastAccessTracked = await wiztree.isLastAccessTracked();
+  const isStale = createStaleCheck(daysOld, lastAccessTracked);
+
+  let parent: FolderItem | undefined; // the scanned folder itself is the first record
+  const largest = new LargestItems<Item>(limit);
+  const open: FolderItem[] = []; // the folder being read and its parents
+
+  const closeFolder = () => {
+    const folder = open.pop()!;
+    open.at(-1)?.stale.merge(folder.stale);
+    if (open.length && (!depth || open.length <= depth)) largest.add(folder);
+  };
+
+  // Everything below is read, not only the listed levels, so that stale files count for every folder above them.
+  const { scannedAt } = await wiztree.scan({ ...control, targetPath: folderPath }, (r) => {
+    while (open.length && !r.fileName.startsWith(open.at(-1)!.fileName)) closeFolder();
+    if (r.isFolder) {
+      const folder = { ...r, stale: new SizeTotals() };
+      parent ??= folder;
+      open.push(folder);
+      return;
+    }
+    const stale = isStale(r);
+    if (stale) open.at(-1)?.stale.add(r);
+    if (!depth || open.length <= depth) largest.add({ ...r, stale });
   });
+  while (open.length) closeFolder();
 
   if (!parent) {
     return {
@@ -25,7 +52,12 @@ export async function handleDrillDown(
     };
   }
 
-  const { sizeBytes: parentSize } = parent;
+  const { allocatedBytes: parentSize } = parent;
+  const staleFields = ({ stale }: FolderItem) => ({
+    staleFiles: stale.count,
+    staleAllocatedFormatted: formatBytes(stale.allocatedBytes),
+    staleAllocatedBytes: stale.allocatedBytes,
+  });
   const notShown = largest.notShown();
   return {
     scannedAt,
@@ -33,15 +65,20 @@ export async function handleDrillDown(
     ...sizeFields(parent),
     totalFiles: parent.files,
     totalSubfolders: parent.folders,
+    daysOldThreshold: daysOld,
+    staleBasedOn: staleBasis(lastAccessTracked),
+    ...staleFields(parent),
     // Below the first level, items lie inside other items, so their sizes cannot be added up.
     notShown: depth === 1 ? notShown : { count: notShown.count },
     items: largest.toArray().map((r) => ({
       name: r.fileName,
       isFolder: r.isFolder,
       ...sizeFields(r),
-      percentOfParent: percentOf(r.sizeBytes, parentSize),
-      fileCount: r.files,
-      folderCount: r.folders,
+      percentOfParent: percentOf(r.allocatedBytes, parentSize),
+      ...(typeof r.stale === 'boolean'
+        ? { stale: r.stale, created: r.created, lastAccessed: r.accessed }
+        : { fileCount: r.files, folderCount: r.folders, ...staleFields(r as FolderItem) }),
+      ...(r.isSystem && { markedAsSystem: true }),
       lastModified: r.modified,
     })),
   };

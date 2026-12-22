@@ -63,6 +63,14 @@ const fastScanParam = z
     'Read the file table of the whole NTFS drive as administrator, which is usually faster but still takes a while on large drives. Windows shows the user an approval prompt. Default false. Only when a whole drive is to be scanned and wiztree_list_drives shows no recent scan of it, ask the user to choose between this and the normal scan, which needs no approval but can take minutes. Never set it without their consent.'
   );
 
+const daysOldParam = z
+  .number()
+  .int()
+  .min(0)
+  .max(36500)
+  .optional()
+  .describe('Days without modification and access after which a file counts as stale (default 90).');
+
 const readOnly = { readOnlyHint: true, openWorldHint: false };
 
 async function runTool(
@@ -87,7 +95,7 @@ async function runTool(
 
   try {
     const res = await handler({ ...options, signal: extra.signal });
-    return { content: [{ type: 'text', text: JSON.stringify(res, null, 2) }] };
+    return { content: [{ type: 'text', text: JSON.stringify(res) }] };
   } catch (err: any) {
     return { isError: true, content: [{ type: 'text', text: `Error in ${name}: ${err.message}` }] };
   } finally {
@@ -118,7 +126,7 @@ server.tool(
 // Tool 2: Drill Down
 server.tool(
   'wiztree_drill_down',
-  'Explore a specific folder level-by-level to investigate what is taking up space inside it, including file/subfolder counts and sizes.',
+  'Explore a specific folder level-by-level to investigate what is taking up space inside it, including file/subfolder counts, sizes and how much of each subfolder is stale at any depth below it. To find everything unused, start at the drive and follow the subfolders with the most stale data down.',
   {
     folderPath: z.string().describe('Absolute folder path to inspect (e.g. "C:\\Users\\User\\AppData").'),
     depth: z
@@ -128,13 +136,14 @@ server.tool(
       .optional()
       .describe('Depth levels to list: 1 = direct children (default), 0 = unlimited. Beyond 1, folder sizes include items listed below them, so do not add sizes together.'),
     limit: limitParam.describe('Maximum number of items to return (default 20).'),
+    daysOld: daysOldParam,
     rescan: rescanParam,
     fastScan: fastScanParam,
   },
   readOnly,
-  async ({ folderPath, depth, limit, rescan, fastScan }, extra) => {
+  async ({ folderPath, depth, limit, daysOld, rescan, fastScan }, extra) => {
     return runTool('wiztree_drill_down', { rescan, fastScan }, extra, (control) =>
-      handleDrillDown(wiztree, folderPath, depth ?? 1, limit ?? 20, control)
+      handleDrillDown(wiztree, folderPath, depth ?? 1, limit ?? 20, control, daysOld)
     );
   }
 );
@@ -196,7 +205,7 @@ server.tool(
 // Tool 5: Stale Files
 server.tool(
   'wiztree_find_stale',
-  'Find what has not been used for a long time, for cleanup: checks every file in every subfolder and reports folders whose files are all stale, folders with some stale files, and the largest stale files. Stale means neither modified nor accessed for daysOld days. This is measured from dates only and does not mean that something is safe to delete. Look into the results with wiztree_drill_down, tell the user what each one seems to be, suggest what to check or clean up next, and ask before deleting anything. A normal scan leaves out folders that Windows protects.',
+  'Find what has not been used for a long time, for cleanup: checks every file in every subfolder and reports folders whose files are all stale, folders with some stale files, and the largest stale files. Stale means neither modified nor accessed for daysOld days. This is measured from dates only and does not mean that something is safe to delete. Stale files spread over many folders may not make this list, so also follow the stale amounts in wiztree_drill_down. Look into the results, tell the user what each one seems to be, suggest what to check or clean up next, and ask before deleting anything. A normal scan leaves out folders that Windows protects.',
   {
     targetPath: z.string().describe('Drive or folder to search (e.g. "C:\\" or "C:\\Users\\User").'),
     minSizeMb: z
@@ -204,12 +213,7 @@ server.tool(
       .min(0)
       .optional()
       .describe('Minimum size in MB for the list of single files (default 100 MB). Folders always count files of any size.'),
-    daysOld: z
-      .number()
-      .int()
-      .min(0)
-      .optional()
-      .describe('Minimum days since both the last modification and the last access (default 90).'),
+    daysOld: daysOldParam,
     limit: limitParam.describe('Maximum folders and maximum files to return (default 25 each).'),
     filterExclude: filterExcludeParam,
     rescan: rescanParam,
