@@ -52,7 +52,7 @@ export async function handleDrillDown(
     };
   }
 
-  const { allocatedBytes: parentSize } = parent;
+  const { allocatedBytes: parentSize, driveCapacity, freeSpace = 0, usedSpace = 0 } = parent;
   const staleFields = ({ stale }: FolderItem) => ({
     staleFiles: stale.count,
     staleAllocatedFormatted: formatBytes(stale.allocatedBytes),
@@ -62,6 +62,17 @@ export async function handleDrillDown(
   return {
     scannedAt,
     parentFolder: parent.fileName,
+    // WizTree also reports these for a folder that was scanned on its own, where they would mislead.
+    ...(driveCapacity && parent.fileName.length === 'C:\\'.length && {
+      drive: {
+        capacityFormatted: formatBytes(driveCapacity),
+        capacityBytes: driveCapacity,
+        freeSpaceFormatted: formatBytes(freeSpace),
+        freeSpaceBytes: freeSpace,
+        usedSpaceFormatted: formatBytes(usedSpace),
+        usedSpaceBytes: usedSpace,
+      },
+    }),
     ...sizeFields(parent),
     totalFiles: parent.files,
     totalSubfolders: parent.folders,

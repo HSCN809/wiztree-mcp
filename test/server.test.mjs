@@ -23,7 +23,7 @@ test('the server starts without WizTree and validates its input', async (t) => {
   assert.equal(client.getServerVersion().version, JSON.parse(fs.readFileSync('package.json', 'utf-8')).version);
 
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 6);
+  assert.equal(tools.length, 5);
   for (const tool of tools) assert.equal(tool.annotations.readOnlyHint, true, tool.name);
 
   const call = async (name, args) => {

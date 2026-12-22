@@ -1,6 +1,6 @@
 {
   "name": "wiztree-mcp",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "description": "High-performance Model Context Protocol (MCP) server for WizTree with autonomous disk forensics and multi-IDE auto-installer",
   "type": "module",
   "main": "./dist/index.js",

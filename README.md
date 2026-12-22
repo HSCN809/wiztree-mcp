@@ -109,8 +109,7 @@ node dist/index.js uninstall
 | Tool | Parameters | Description |
 | :--- | :--- | :--- |
 | **`wiztree_list_drives`** | – | Local drives with capacity, free space and the time of the last full scan. Does not scan. |
-| **`wiztree_overview`** | `drive="C:"` | High-level disk capacity, free space, and largest top-level root folders. |
-| **`wiztree_drill_down`** | `folderPath, depth=1, limit=20, daysOld=90` | Explore subfolders and files level-by-level with sizes, item counts and how much of each subfolder is unused. |
+| **`wiztree_drill_down`** | `folderPath, depth=1, limit=20, daysOld=90` | Explore a drive or folder level-by-level with sizes, item counts and how much of each subfolder is unused. For a whole drive, also its capacity, free and used space. |
 | **`wiztree_top_files`** | `targetPath, minSizeMb=50, filter, filterExclude, limit=25` | Pinpoint the heaviest files matching patterns (e.g. `*.iso\|*.mp4`). |
 | **`wiztree_extension_stats`**| `targetPath, limit=15` | Breakdown of disk consumption by file extension. |
 | **`wiztree_find_stale`** | `targetPath, minSizeMb=100, daysOld=90, limit=25, filterExclude` | Folders and files neither modified nor accessed for `daysOld` days. Folders count files of any size; `minSizeMb` applies only to the list of single files. |

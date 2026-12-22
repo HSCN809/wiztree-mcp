@@ -6,7 +6,6 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { removeOrphanedExports, WizTreeService } from '../node_modules/.cache/test/wiztree.js';
 import { createPathFilter, createStaleCheck, LargestItems } from '../node_modules/.cache/test/utils.js';
-import { handleOverview } from '../node_modules/.cache/test/tools/overview.js';
 import { handleDrillDown } from '../node_modules/.cache/test/tools/drill_down.js';
 import { handleTopFiles } from '../node_modules/.cache/test/tools/top_files.js';
 import { handleExtensionStats } from '../node_modules/.cache/test/tools/extension_stats.js';
@@ -65,12 +64,12 @@ const untilAborted = (_target, signal) =>
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
 test('all tools share one scan, subfolders included', async () => {
-  const overview = await handleOverview(service, 'c:\\');
-  assert.equal(overview.drive.capacityBytes, 1000 * MB);
-  assert.deepEqual(overview.topRootFolders.map((f) => f.folder), ['C:\\Users\\', 'C:\\Users2\\']);
+  const root = await handleDrillDown(service, 'c:\\');
+  assert.deepEqual(root.items.map((i) => i.name), ['C:\\Users\\', 'C:\\Users2\\', 'C:\\noext']);
 
   const drill = await handleDrillDown(service, 'c:/users/');
   assert.equal(drill.parentFolder, 'C:\\Users\\');
+  assert.equal(drill.drive, undefined);
   assert.deepEqual(drill.items.map((i) => i.name), [
     'C:\\Users\\Downloads\\',
     'C:\\Users\\node_modules\\',
@@ -98,9 +97,26 @@ test('all tools share one scan, subfolders included', async () => {
   assert.equal(stale.allStaleFiles.count, 4);
 
   assert.deepEqual(started, ['C:']);
-  assert.equal(stale.scannedAt, overview.scannedAt);
+  assert.equal(stale.scannedAt, root.scannedAt);
   await service.shutdown();
   assert.ok(!fs.existsSync(files[0]));
+});
+
+test('drill down gives the capacity of any drive', async () => {
+  for (const letter of ['C', 'D', 'E']) {
+    respond = async () => CSV.replaceAll('C:\\', `${letter}:\\`);
+    const { parentFolder, drive } = await handleDrillDown(service, `${letter}:`);
+    assert.equal(parentFolder, `${letter}:\\`);
+    assert.deepEqual(
+      [drive.capacityBytes, drive.freeSpaceBytes, drive.usedSpaceBytes],
+      [1000 * MB, 300 * MB, 700 * MB]
+    );
+  }
+
+  respond = async () => CSV.replaceAll('C:\\', 'F:\\Games\\');
+  const folderOnly = await handleDrillDown(service, 'F:\\Games');
+  assert.equal(folderOnly.parentFolder, 'F:\\Games\\');
+  assert.equal(folderOnly.drive, undefined);
 });
 
 test('rescan replaces the saved scan', async () => {
@@ -184,7 +200,7 @@ test('a fast scan waits for the administrator process and keeps the whole drive'
 
   // The scan cannot be stopped, so the next request takes over its result.
   assert.ok((await handleDrillDown(service, 'C:\\Users')).items.length > 0);
-  assert.ok((await handleOverview(service, 'C:')).topRootFolders.length > 0);
+  assert.ok((await handleDrillDown(service, 'C:')).items.length > 0);
   assert.equal(started.length, 1);
   assert.equal(started[0][0], 'C:');
   assert.ok(started[0].includes('/admin=1'));
@@ -332,7 +348,6 @@ test('only existing folders on local drives are scanned', async () => {
   }
   await assert.rejects(handleDrillDown(service, path.join(os.tmpdir(), 'no-such-folder')), /Folder not found/);
   await assert.rejects(handleDrillDown(service, process.execPath), /Not a folder|Folder not found/);
-  await assert.rejects(handleOverview(service, 'C:\\Users'), /not a drive letter/);
   assert.deepEqual(started, []);
 });
 

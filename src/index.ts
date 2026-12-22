@@ -6,7 +6,6 @@ import * as path from 'path';
 import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import type { CallToolResult, ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
 import { removeOrphanedExports, ScanControl, WizTreeService } from './wiztree.js';
-import { handleOverview } from './tools/overview.js';
 import { handleDrillDown } from './tools/drill_down.js';
 import { handleTopFiles } from './tools/top_files.js';
 import { handleExtensionStats } from './tools/extension_stats.js';
@@ -103,32 +102,12 @@ async function runTool(
   }
 }
 
-// Tool 1: Overview
-server.tool(
-  'wiztree_overview',
-  'Get high-level disk usage overview: capacity, free space, used space, and largest top-level root folders using WizTree MFT scanner.',
-  {
-    drive: z
-      .string()
-      .optional()
-      .describe('Drive letter (e.g. "C:" or "D:"). Defaults to "C:".'),
-    rescan: rescanParam,
-    fastScan: fastScanParam,
-  },
-  readOnly,
-  async ({ drive, rescan, fastScan }, extra) => {
-    return runTool('wiztree_overview', { rescan, fastScan }, extra, (control) =>
-      handleOverview(wiztree, drive || 'C:', control)
-    );
-  }
-);
-
-// Tool 2: Drill Down
+// Tool 1: Drill Down
 server.tool(
   'wiztree_drill_down',
-  'Explore a specific folder level-by-level to investigate what is taking up space inside it, including file/subfolder counts, sizes and how much of each subfolder is stale at any depth below it. To find everything unused, start at the drive and follow the subfolders with the most stale data down.',
+  'Show what takes up space in a drive or folder: its subfolders and files with sizes, counts and how much of each subfolder is stale at any depth below it. Start here with the drive itself (e.g. "C:\\" or "D:\\") to examine a disk or free up space, then follow the subfolders with the most stale data down. For a whole drive it also gives capacity, free and used space; used space well above the allocated size found means that the scan could not see everything.',
   {
-    folderPath: z.string().describe('Absolute folder path to inspect (e.g. "C:\\Users\\User\\AppData").'),
+    folderPath: z.string().describe('Drive or absolute folder path to inspect (e.g. "C:\\" or "C:\\Users\\User\\AppData").'),
     depth: z
       .number()
       .int()
@@ -148,7 +127,7 @@ server.tool(
   }
 );
 
-// Tool 3: Top Files
+// Tool 2: Top Files
 server.tool(
   'wiztree_top_files',
   'Find the largest files within a directory or entire drive, sorted by size descending, with optional file pattern filter.',
@@ -184,7 +163,7 @@ server.tool(
   }
 );
 
-// Tool 4: Extension Stats
+// Tool 3: Extension Stats
 server.tool(
   'wiztree_extension_stats',
   'Analyze storage consumption grouped by file extension to discover which file types consume the most space in a given path.',
@@ -202,7 +181,7 @@ server.tool(
   }
 );
 
-// Tool 5: Stale Files
+// Tool 4: Stale Files
 server.tool(
   'wiztree_find_stale',
   'Find what has not been used for a long time, for cleanup: checks every file in every subfolder and reports folders whose files are all stale, folders with some stale files, and the largest stale files. Stale means neither modified nor accessed for daysOld days. This is measured from dates only and does not mean that something is safe to delete. Stale files spread over many folders may not make this list, so also follow the stale amounts in wiztree_drill_down. Look into the results, tell the user what each one seems to be, suggest what to check or clean up next, and ask before deleting anything. A normal scan leaves out folders that Windows protects.',
@@ -235,7 +214,7 @@ server.tool(
   }
 );
 
-// Tool 6: List Drives
+// Tool 5: List Drives
 server.tool(
   'wiztree_list_drives',
   'List the local drives of this PC with type, file system, capacity and free space, and when each was last scanned in full. Does not scan anything.',
