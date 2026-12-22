@@ -1,4 +1,4 @@
-import { spawn } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -35,9 +35,19 @@ const SCAN_TIMEOUT_MS = 10 * 60 * 1000;
 const REUSE_MS = 10 * 60 * 1000;
 
 function normalizeTarget(targetPath: string): string {
+  if (!/^\s*[a-z]:([\\/]|\s*$)/i.test(targetPath)) {
+    throw new Error(
+      `"${targetPath}" is not a full path on a local drive, such as "C:\\Users". Network paths are not supported.`
+    );
+  }
   const target = path.win32.normalize(targetPath.trim()).replace(/\\+$/, '');
   // A trailing backslash would escape the closing quote on the WizTree command line.
   return /^[a-z]:\.?$/i.test(target) ? target[0].toUpperCase() + ':' : target;
+}
+
+// WizTree writes 1899.12.30 when it has no date.
+function parseDate(value: string | undefined): string | undefined {
+  return value && !value.startsWith('1899') ? value : undefined;
 }
 
 function covers(scanned: string, target: string): boolean {
@@ -79,14 +89,6 @@ export class WizTreeService {
   private scans: CompletedScan[] = []; // newest first
   private running: RunningScan | null = null;
 
-  constructor() {
-    this.exePath = this.resolveWizTreePath();
-  }
-
-  public getExecutablePath(): string | null {
-    return this.exePath;
-  }
-
   private resolveWizTreePath(): string | null {
     const pf = process.env.ProgramFiles || 'C:\\Program Files';
     const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
@@ -117,6 +119,14 @@ export class WizTreeService {
     onRecord: (record: WizTreeRecord) => void
   ): Promise<{ scannedAt: string }> {
     const target = normalizeTarget(options.targetPath);
+    this.assertFolder(target);
+    // Looked up again until found, so WizTree can be installed while the server runs.
+    this.exePath ??= this.resolveWizTreePath();
+    if (!this.exePath) {
+      throw new Error(
+        'WizTree is not installed. Install it from https://diskanalyzer.com/ or set the WIZTREE_EXE environment variable.'
+      );
+    }
 
     let scan = await this.getScan(target, options, (scanned) => covers(scanned, target));
     const found = await this.readScan(scan, target, options, onRecord);
@@ -128,6 +138,35 @@ export class WizTreeService {
     }
 
     return { scannedAt: scan.startedAt.toISOString() };
+  }
+
+  /** Whether Windows records last access dates; without that they must not be used as evidence. */
+  public isLastAccessTracked(): Promise<boolean> {
+    return new Promise((resolve) => {
+      execFile(
+        // Full path: a bare name could run a reg.exe planted in the working directory.
+        path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe'),
+        ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem', '/v', 'NtfsDisableLastAccessUpdate'],
+        { windowsHide: true },
+        (err, stdout) => {
+          const value = /0x([0-9a-f]+)/i.exec(stdout)?.[1];
+          // The lowest bit is set when updates are disabled, by the user or by Windows.
+          resolve(!err && value !== undefined && parseInt(value, 16) % 2 === 0);
+        }
+      );
+    });
+  }
+
+  private assertFolder(target: string): void {
+    let stats: fs.Stats;
+    try {
+      stats = fs.statSync(`${target}\\`);
+    } catch (err: any) {
+      if (err.code === 'ENOENT') throw new Error(`Folder not found: ${target}`);
+      if (err.code === 'ENOTDIR') throw new Error(`Not a folder: ${target}`);
+      return; // Windows may refuse access here to folders that WizTree can still list.
+    }
+    if (!stats.isDirectory()) throw new Error(`Not a folder: ${target}`);
   }
 
   public async shutdown(): Promise<void> {
@@ -183,7 +222,7 @@ export class WizTreeService {
 
     try {
       await this.runProcess(
-        [target, `/export=${file}`, '/sortby=1', '/exportfiles=1', '/exportfolders=1'],
+        [target, `/export=${file}`, '/sortby=1', '/exportfiles=1', '/exportfolders=1', '/exportalldates=1'],
         controller.signal
       );
       for (let retries = 15; !fs.existsSync(file) && retries > 0; retries--) {
@@ -213,12 +252,7 @@ export class WizTreeService {
 
   private runProcess(args: string[], signal: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
-      if (!this.exePath) {
-        throw new Error(
-          'WizTree executable not found! Please install WizTree or set the WIZTREE_EXE environment variable.'
-        );
-      }
-      const proc = spawn(this.exePath, args, {
+      const proc = spawn(this.exePath!, args, {
         windowsHide: true,
         stdio: 'ignore',
       });
@@ -255,9 +289,14 @@ export class WizTreeService {
     const isIncluded = filter?.trim() ? createPathFilter(filter) : () => true;
     const isExcluded = filterExclude?.trim() ? createPathFilter(filterExclude) : () => false;
     let found = false;
+    let columns: string[] = [];
 
     const readLine = (line: string) => {
-      // The banner and the column header are the only unquoted lines.
+      // The banner and the column header are the only unquoted lines. The first seven column names are localized.
+      if (line[0] !== '"') {
+        if (line.includes(',')) columns = line.trim().split(',').slice(1);
+        return;
+      }
       if (line.slice(0, prefix.length).toLowerCase() !== prefixLower) return;
       found = true;
 
@@ -269,10 +308,13 @@ export class WizTreeService {
         if (relative.split('\\').length > maxDepth) return;
       }
 
-      const cols = line.slice(nameEnd + 2).split(',');
+      const cols = line.slice(nameEnd + 2).trimEnd().split(',');
       const attributes = Number(cols[3]) || 0;
       const isFolder = rawName.endsWith('\\') || (attributes & 16) !== 0;
-      if (!isFolder && (!isIncluded(rawName) || isExcluded(rawName))) return;
+      if (!isFolder && !isIncluded(rawName)) return;
+      const isTarget = rawName.length === target.length + 1;
+      if (!isTarget && isExcluded(rawName)) return;
+      const column = (name: string): string | undefined => cols[columns.indexOf(name)];
 
       const record: WizTreeRecord = {
         // WizTree writes a trailing dot for files without an extension.
@@ -280,16 +322,18 @@ export class WizTreeService {
         sizeBytes: Number(cols[0]) || 0,
         allocatedBytes: Number(cols[1]) || 0,
         modified: cols[2] || '',
+        created: parseDate(column('CREATEDDATE')),
+        accessed: parseDate(column('LASTACCESSDATE')),
         attributes,
         files: Number(cols[4]) || 0,
         folders: Number(cols[5]) || 0,
         isFolder,
       };
 
-      if (cols.length >= 9) {
-        record.driveCapacity = Number(cols[6]) || undefined;
-        record.freeSpace = Number(cols[7]) || 0;
-        record.usedSpace = Number(cols[8]) || 0;
+      if (isTarget) {
+        record.driveCapacity = Number(column('DRIVECAPACITY')) || undefined;
+        record.freeSpace = Number(column('FREESPACE')) || 0;
+        record.usedSpace = Number(column('USEDSPACE')) || 0;
       }
 
       onRecord(record);

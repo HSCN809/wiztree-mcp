@@ -1,200 +1,140 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import { ScanControl, WizTreeService } from '../wiztree.js';
 import { WizTreeRecord } from '../types.js';
-import { formatBytes, daysBetween } from '../utils.js';
-import * as os from 'os';
+import { daysBetween, LargestItems, sizeFields, SizeTotals } from '../utils.js';
 
-export interface ClutterCandidate {
-  path: string;
-  isFolder: boolean;
-  sizeFormatted: string;
-  sizeBytes: number;
-  fileCount: number;
-  folderCount: number;
-  category:
-    | 'node_modules'
-    | 'cache_store'
-    | 'build_artifact'
-    | 'temp_logs'
-    | 'installer_leftover'
-    | 'high_file_density';
-  rebuildable: boolean;
-  ageDays: number;
-  context: string;
+type ClutterCategory =
+  | 'node_modules'
+  | 'cache_store'
+  | 'build_artifact'
+  | 'temp_logs'
+  | 'installer_leftover'
+  | 'high_file_density';
+
+interface ClutterMatch extends WizTreeRecord {
+  category: ClutterCategory;
+  matchedBy: string;
+}
+
+// Names only select candidates; whether something can be deleted is for the AI and the user to judge.
+const FOLDER_NAMES: [string, ClutterCategory][] = [
+  ['node_modules', 'node_modules'],
+  ['.cache', 'cache_store'],
+  ['npm-cache', 'cache_store'],
+  ['pnpm-store', 'cache_store'],
+  ['.pnpm-store', 'cache_store'],
+  ['.gradle\\caches', 'cache_store'],
+  ['pip\\cache', 'cache_store'],
+  ['.cargo\\registry', 'cache_store'],
+  ['target', 'build_artifact'],
+  ['dist', 'build_artifact'],
+  ['build', 'build_artifact'],
+  ['bin\\debug', 'build_artifact'],
+  ['bin\\release', 'build_artifact'],
+  ['obj\\debug', 'build_artifact'],
+  ['obj\\release', 'build_artifact'],
+  ['.next', 'build_artifact'],
+  ['appdata\\local\\temp', 'temp_logs'],
+  ['windows\\temp', 'temp_logs'],
+  ['crashdumps', 'temp_logs'],
+];
+const INSTALLER = /\\(downloads|desktop|temp)\\.*\.(exe|msi|iso)$/;
+const INSTALLER_MIN_DAYS = 21;
+const DENSE_FOLDER_FILES = 5000;
+const DENSE_FOLDER_MAX_BYTES = 1024 * 1024 * 1024;
+const NEARBY_FILES_LIMIT = 30;
+
+/** Names of the files next to a folder, e.g. the package.json beside node_modules. */
+function listNearbyFiles(folder: string): string[] {
+  try {
+    return fs
+      .readdirSync(path.win32.dirname(folder), { withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .slice(0, NEARBY_FILES_LIMIT)
+      .map((entry) => entry.name);
+  } catch {
+    return [];
+  }
 }
 
 export async function handleClutterHunt(
   wiztree: WizTreeService,
-  targetPath: string = process.env.USERPROFILE || os.homedir(),
+  targetPath: string,
   minSizeMb: number = 20,
   limit: number = 30,
+  filterExclude?: string,
   control: ScanControl = {}
 ) {
-  const normPath = targetPath.trim();
   const minSizeBytes = minSizeMb * 1024 * 1024;
-  const candidates: ClutterCandidate[] = [];
+  const largest = new LargestItems<ClutterMatch>(limit);
+  const byCategory = new Map<ClutterCategory, SizeTotals>();
+  const parentsOfMatches = new Set<string>();
+  const denseFolders: WizTreeRecord[] = [];
+  let matchedFolder: string | undefined;
 
-  // Folders with clutter patterns
-  const checkFolder = (r: WizTreeRecord) => {
-    if (r.sizeBytes < minSizeBytes && r.files < 3000) return;
-    const lower = r.fileName.toLowerCase();
-    const age = daysBetween(r.modified);
-
-    // Node modules
-    if (lower.includes('\\node_modules\\') || lower.endsWith('\\node_modules\\') || lower.endsWith('\\node_modules')) {
-      candidates.push({
-        path: r.fileName,
-        isFolder: true,
-        sizeFormatted: formatBytes(r.sizeBytes),
-        sizeBytes: r.sizeBytes,
-        fileCount: r.files,
-        folderCount: r.folders,
-        category: 'node_modules',
-        rebuildable: true,
-        ageDays: age,
-        context: 'Node.js dependency tree. Rebuildable via package manager (npm/yarn/pnpm install).',
-      });
-      return;
-    }
-
-    // Dev Caches & Package Managers
-    if (
-      lower.includes('\\.cache\\') ||
-      lower.includes('\\npm-cache\\') ||
-      lower.includes('\\pnpm-store\\') ||
-      lower.includes('\\.gradle\\caches\\') ||
-      lower.includes('\\pip\\cache\\') ||
-      lower.includes('\\cargo\\registry\\')
-    ) {
-      candidates.push({
-        path: r.fileName,
-        isFolder: true,
-        sizeFormatted: formatBytes(r.sizeBytes),
-        sizeBytes: r.sizeBytes,
-        fileCount: r.files,
-        folderCount: r.folders,
-        category: 'cache_store',
-        rebuildable: true,
-        ageDays: age,
-        context: 'Package manager or build cache. Can be safely pruned without breaking projects.',
-      });
-      return;
-    }
-
-    // Build Outputs
-    if (
-      lower.endsWith('\\target\\') ||
-      lower.endsWith('\\dist\\') ||
-      lower.endsWith('\\build\\') ||
-      lower.includes('\\bin\\debug\\') ||
-      lower.includes('\\bin\\release\\') ||
-      lower.includes('\\obj\\debug\\') ||
-      lower.includes('\\obj\\release\\') ||
-      lower.endsWith('\\.next\\')
-    ) {
-      candidates.push({
-        path: r.fileName,
-        isFolder: true,
-        sizeFormatted: formatBytes(r.sizeBytes),
-        sizeBytes: r.sizeBytes,
-        fileCount: r.files,
-        folderCount: r.folders,
-        category: 'build_artifact',
-        rebuildable: true,
-        ageDays: age,
-        context: 'Compiled build artifact directory. Recreatable via project build commands.',
-      });
-      return;
-    }
-
-    // Temp & Crash Dumps
-    if (lower.includes('\\appdata\\local\\temp\\') || lower.includes('\\windows\\temp\\') || lower.includes('\\crashdumps\\')) {
-      candidates.push({
-        path: r.fileName,
-        isFolder: true,
-        sizeFormatted: formatBytes(r.sizeBytes),
-        sizeBytes: r.sizeBytes,
-        fileCount: r.files,
-        folderCount: r.folders,
-        category: 'temp_logs',
-        rebuildable: false,
-        ageDays: age,
-        context: 'Operating system or user temporary cache directory.',
-      });
-      return;
-    }
-
-    // High File Density (Cluster Slack / Performance Hog)
-    if (r.files >= 5000 && r.sizeBytes < 1024 * 1024 * 1024) {
-      candidates.push({
-        path: r.fileName,
-        isFolder: true,
-        sizeFormatted: formatBytes(r.sizeBytes),
-        sizeBytes: r.sizeBytes,
-        fileCount: r.files,
-        folderCount: r.folders,
-        category: 'high_file_density',
-        rebuildable: false,
-        ageDays: age,
-        context: `Contains ${r.files.toLocaleString()} small files. High cluster slack and indexer overhead.`,
-      });
-    }
+  const add = (r: WizTreeRecord, category: ClutterCategory, matchedBy: string) => {
+    largest.add({ ...r, category, matchedBy });
+    if (!byCategory.has(category)) byCategory.set(category, new SizeTotals());
+    byCategory.get(category)!.add(r);
   };
 
-  // Leftover setup/installer binaries
-  const checkInstaller = (r: WizTreeRecord) => {
-    if (r.sizeBytes < minSizeBytes || !/\.(exe|msi|iso)$/i.test(r.fileName)) return;
+  const { scannedAt } = await wiztree.scan({ ...control, targetPath, filterExclude }, (r) => {
     const lower = r.fileName.toLowerCase();
-    const age = daysBetween(r.modified);
+    // Everything below a folder follows it in the scan and is already part of its size.
+    if (matchedFolder && lower.startsWith(matchedFolder)) return;
 
-    if (
-      (lower.includes('\\downloads\\') || lower.includes('\\desktop\\') || lower.includes('\\temp\\')) &&
-      age >= 21
-    ) {
-      candidates.push({
-        path: r.fileName,
-        isFolder: false,
-        sizeFormatted: formatBytes(r.sizeBytes),
-        sizeBytes: r.sizeBytes,
-        fileCount: 1,
-        folderCount: 0,
-        category: 'installer_leftover',
-        rebuildable: false,
-        ageDays: age,
-        context: `Setup/installer file in user folder untouched for ${age} days.`,
-      });
+    if (r.isFolder) {
+      if (r.sizeBytes < minSizeBytes && r.files < 3000) return;
+      const match = FOLDER_NAMES.find(([name]) => lower.endsWith(`\\${name}\\`));
+      if (!match) {
+        if (r.files >= DENSE_FOLDER_FILES && r.sizeBytes < DENSE_FOLDER_MAX_BYTES) denseFolders.push(r);
+        return;
+      }
+      add(r, match[1], `folder name ${match[0]}`);
+      matchedFolder = lower;
+    } else {
+      if (r.sizeBytes < minSizeBytes) return;
+      const match = INSTALLER.exec(lower);
+      if (!match || daysBetween(r.modified) < INSTALLER_MIN_DAYS) return;
+      add(r, 'installer_leftover', `.${match[2]} in ${match[1]}, modified ${INSTALLER_MIN_DAYS}+ days ago`);
     }
-  };
 
-  const { scannedAt } = await wiztree.scan({ ...control, targetPath: normPath }, (r) => {
-    if (r.isFolder) checkFolder(r);
-    else checkInstaller(r);
+    for (let end = lower.lastIndexOf('\\', lower.length - 2); end > 0; end = lower.lastIndexOf('\\', end - 1)) {
+      const parent = lower.slice(0, end + 1);
+      if (parentsOfMatches.has(parent)) break;
+      parentsOfMatches.add(parent);
+    }
   });
 
-  // Deduplicate and sort by size descending (parents before children on equal size)
-  const sorted = Array.from(new Map(candidates.map((c) => [c.path.toLowerCase(), c])).values())
-    .sort((a, b) => b.sizeBytes - a.sizeBytes || a.path.length - b.path.length);
-
-  // Drop candidates inside an already kept folder: its size already includes them.
-  const unique: ClutterCandidate[] = [];
-  const keptFolders: string[] = [];
-  for (const c of sorted) {
-    const lower = c.path.toLowerCase();
-    if (keptFolders.some((f) => lower.startsWith(f))) continue;
-    unique.push(c);
-    if (c.isFolder) keptFolders.push(lower.endsWith('\\') ? lower : lower + '\\');
-    if (unique.length >= limit) break;
+  // A dense folder that contains a more specific match would count and hide that match.
+  matchedFolder = undefined;
+  for (const r of denseFolders) {
+    const lower = r.fileName.toLowerCase();
+    if (parentsOfMatches.has(lower) || (matchedFolder && lower.startsWith(matchedFolder))) continue;
+    add(r, 'high_file_density', `${DENSE_FOLDER_FILES}+ files in under 1 GB`);
+    matchedFolder = lower;
   }
-
-  const totalReclaimableBytes = unique.reduce((acc, cur) => acc + cur.sizeBytes, 0);
 
   return {
     scannedAt,
-    searchedPath: normPath,
-    totalCandidateCount: unique.length,
-    potentialReclaimableSpace: formatBytes(totalReclaimableBytes),
-    reclaimableBytes: totalReclaimableBytes,
-    candidates: unique,
-    aiGuidance:
-      'Evaluate each candidate by category, age, and rebuildable status to assign dynamic confidence scores (%90+ for temp/caches/installers, %80 for build/node_modules, %50 for user data).',
+    searchedPath: targetPath,
+    lastAccessTracked: await wiztree.isLastAccessTracked(),
+    totalMatches: largest.totals.summary(),
+    notShown: largest.notShown(),
+    byCategory: Object.fromEntries([...byCategory].map(([category, totals]) => [category, totals.summary()])),
+    candidates: largest.toArray().map((r) => ({
+      path: r.fileName,
+      isFolder: r.isFolder,
+      category: r.category,
+      matchedBy: r.matchedBy,
+      ...sizeFields(r),
+      created: r.created,
+      lastModified: r.modified,
+      // Scanning a folder already updates its access date, so only files report one.
+      ...(r.isFolder
+        ? { fileCount: r.files, folderCount: r.folders, nearbyFiles: listNearbyFiles(r.fileName) }
+        : { lastAccessed: r.accessed }),
+    })),
   };
 }

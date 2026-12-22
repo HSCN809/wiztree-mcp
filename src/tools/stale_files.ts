@@ -1,6 +1,6 @@
 import { ScanControl, WizTreeService } from '../wiztree.js';
 import { WizTreeRecord } from '../types.js';
-import { formatBytes, daysBetween, LargestItems } from '../utils.js';
+import { daysBetween, LargestItems, sizeFields } from '../utils.js';
 
 export async function handleStaleFiles(
   wiztree: WizTreeService,
@@ -8,36 +8,39 @@ export async function handleStaleFiles(
   minSizeMb: number = 100,
   daysOld: number = 90,
   limit: number = 25,
+  filterExclude?: string,
   control: ScanControl = {}
 ) {
-  const normPath = targetPath.trim();
   const minSizeBytes = minSizeMb * 1024 * 1024;
+  const lastAccessTracked = await wiztree.isLastAccessTracked();
 
   const largest = new LargestItems<WizTreeRecord>(limit);
-  const { scannedAt } = await wiztree.scan({ ...control, targetPath: normPath }, (r) => {
+  const { scannedAt } = await wiztree.scan({ ...control, targetPath, filterExclude }, (r) => {
     if (r.isFolder || r.sizeBytes < minSizeBytes) return;
-    if (daysBetween(r.modified) >= daysOld) largest.add(r);
+    if (daysBetween(r.modified) < daysOld) return;
+    if (lastAccessTracked && r.accessed && daysBetween(r.accessed) < daysOld) return;
+    largest.add(r);
   });
-
-  const stale = largest
-    .toArray()
-    .map((r) => {
-      const age = daysBetween(r.modified);
-      return {
-        path: r.fileName,
-        sizeFormatted: formatBytes(r.sizeBytes),
-        sizeBytes: r.sizeBytes,
-        lastModified: r.modified,
-        daysUntouched: age,
-      };
-    });
 
   return {
     scannedAt,
-    scannedPath: normPath,
+    scannedPath: targetPath,
     minSizeMb,
     daysOldThreshold: daysOld,
-    staleCount: stale.length,
-    files: stale,
+    lastAccessTracked,
+    staleBasedOn: lastAccessTracked
+      ? 'last modified and last accessed dates'
+      : 'last modified date only, because Windows does not record last access on this PC',
+    totalMatches: largest.totals.summary(),
+    notShown: largest.notShown(),
+    files: largest.toArray().map((r) => ({
+      path: r.fileName,
+      ...sizeFields(r),
+      created: r.created,
+      lastModified: r.modified,
+      lastAccessed: r.accessed,
+      daysSinceModified: daysBetween(r.modified),
+      ...(r.accessed && { daysSinceAccessed: daysBetween(r.accessed) }),
+    })),
   };
 }

@@ -1,6 +1,6 @@
-import { ScanControl, WizTreeService } from '../wiztree.js';
-import { formatBytes } from '../utils.js';
 import * as path from 'path';
+import { ScanControl, WizTreeService } from '../wiztree.js';
+import { LargestItems, percentOf, sizeFields, SizeTotals } from '../utils.js';
 
 export async function handleExtensionStats(
   wiztree: WizTreeService,
@@ -8,41 +8,34 @@ export async function handleExtensionStats(
   limit: number = 15,
   control: ScanControl = {}
 ) {
-  const normPath = targetPath.trim();
+  const extMap = new Map<string, SizeTotals>();
+  const total = new SizeTotals();
 
-  const extMap = new Map<string, { size: number; count: number }>();
-  let totalBytes = 0;
-  let totalFiles = 0;
-
-  const { scannedAt } = await wiztree.scan({ ...control, targetPath: normPath }, (r) => {
+  const { scannedAt } = await wiztree.scan({ ...control, targetPath }, (r) => {
     if (r.isFolder) return;
-    totalFiles++;
     const ext = path.extname(r.fileName).toLowerCase() || '[no_extension]';
-    totalBytes += r.sizeBytes;
-
-    const current = extMap.get(ext) || { size: 0, count: 0 };
-    current.size += r.sizeBytes;
-    current.count += 1;
-    extMap.set(ext, current);
+    let totals = extMap.get(ext);
+    if (!totals) extMap.set(ext, (totals = new SizeTotals()));
+    totals.add(r);
+    total.add(r);
   });
 
-  const sorted = Array.from(extMap.entries())
-    .map(([ext, data]) => ({
-      extension: ext,
-      totalSizeBytes: data.size,
-      totalSizeFormatted: formatBytes(data.size),
-      fileCount: data.count,
-      percentage: totalBytes > 0 ? ((data.size / totalBytes) * 100).toFixed(1) + '%' : '0%',
-    }))
-    .sort((a, b) => b.totalSizeBytes - a.totalSizeBytes)
-    .slice(0, limit);
+  const largest = new LargestItems<{ extension: string; count: number; sizeBytes: number; allocatedBytes: number }>(limit);
+  for (const [extension, { count, sizeBytes, allocatedBytes }] of extMap) {
+    largest.add({ extension, count, sizeBytes, allocatedBytes });
+  }
+  const { count: extensionsNotShown, ...sizeNotShown } = largest.notShown();
 
   return {
     scannedAt,
-    scannedPath: normPath,
-    totalFilesScanned: totalFiles,
-    totalSizeBytes: totalBytes,
-    totalSizeFormatted: formatBytes(totalBytes),
-    extensions: sorted,
+    scannedPath: targetPath,
+    totalFiles: total.summary(),
+    notShown: { extensionCount: extensionsNotShown, ...sizeNotShown },
+    extensions: largest.toArray().map((e) => ({
+      extension: e.extension,
+      fileCount: e.count,
+      ...sizeFields(e),
+      percentage: percentOf(e.sizeBytes, total.sizeBytes),
+    })),
   };
 }

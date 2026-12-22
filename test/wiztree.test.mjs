@@ -15,11 +15,14 @@ import { handleClutterHunt } from '../node_modules/.cache/test/tools/clutter_hun
 
 const MB = 1024 * 1024;
 const OLD = '2020.01.01 10:00:00';
-const folder = (name, size, files, folders, extra = '') => `"${name}",${size},${size},${OLD},16,${files},${folders}${extra}`;
-const file = (name, size) => `"${name}",${size},${size},${OLD},32,0,0`;
+const NO_DATE = '1899.12.30 02:00:00';
+const folder = (name, size, files, folders, extra = '') =>
+  `"${name}",${size},${size + 1},${OLD},16,${files},${folders},${extra ? NO_DATE : OLD},${extra ? NO_DATE : OLD}${extra}`;
+const file = (name, size, accessed = OLD, modified = OLD) =>
+  `"${name}",${size},${size + 1},${modified},32,0,0,${accessed},2019.01.01 10:00:00`;
 const CSV = [
   '\uFEFFTarafından üretildi WizTree 4.32 22.12.2026',
-  'Dosya Adı,Boyut,Ayrılan,Değiştirme Tarihi,Öznitellikler,Dosya,Klasör,DRIVECAPACITY,FREESPACE,USEDSPACE,RESERVEDSPACE',
+  'Dosya Adı,Boyut,Ayrılan,Değiştirme Tarihi,Öznitellikler,Dosya,Klasör,LASTACCESSDATE,CREATEDDATE,DRIVECAPACITY,FREESPACE,USEDSPACE,RESERVEDSPACE',
   folder('C:\\', 700 * MB, 6, 4, `,${1000 * MB},${300 * MB},${700 * MB},0`),
   file('C:\\noext.', 1),
   folder('C:\\Users\\', 600 * MB, 5, 3),
@@ -44,6 +47,9 @@ beforeEach(() => {
   files = [];
   respond = async () => CSV;
   service = new WizTreeService();
+  service.exePath = 'WizTree64.exe';
+  service.assertFolder = () => {};
+  service.isLastAccessTracked = async () => true;
   service.runProcess = async (args, signal) => {
     const exportFile = args[1].slice('/export='.length);
     started.push(args[0]);
@@ -77,12 +83,19 @@ test('all tools share one scan, subfolders included', async () => {
   const top = await handleTopFiles(service, 'C:\\', 50, undefined, '*.js', 2);
   assert.deepEqual(top.files.map((f) => f.path), ['C:\\Users\\Downloads\\setup.exe', 'C:\\Users2\\movie.mp4']);
 
-  const stats = await handleExtensionStats(service, 'C:');
-  assert.equal(stats.totalFilesScanned, 6);
-  assert.equal(stats.extensions.at(-1).extension, '[no_extension]');
+  assert.equal(top.totalMatches.count, 4);
+  assert.equal(top.notShown.count, 2);
+  assert.equal(top.notShown.sizeBytes, 100 * MB);
+  assert.equal(top.files[0].allocatedBytes, 400 * MB + 1);
+
+  const stats = await handleExtensionStats(service, 'C:', 2);
+  assert.equal(stats.totalFiles.count, 6);
+  assert.equal(stats.notShown.extensionCount, 4);
+  const allStats = await handleExtensionStats(service, 'C:');
+  assert.equal(allStats.extensions.at(-1).extension, '[no_extension]');
 
   const stale = await handleStaleFiles(service, 'C:\\Users', 100);
-  assert.equal(stale.staleCount, 2);
+  assert.equal(stale.totalMatches.count, 2);
 
   const clutter = await handleClutterHunt(service, 'C:\\Users');
   assert.deepEqual(clutter.candidates.map((c) => c.category), ['installer_leftover', 'node_modules']);
@@ -177,6 +190,81 @@ test('exports of dead servers are deleted, others are kept', () => {
   assert.deepEqual(left, [false, true]);
 });
 
+const recent = new Date(Date.now() - 86400000).toISOString().slice(0, 10).replaceAll('-', '.') + ' 10:00:00';
+const csvOf = (...rows) => [...CSV.split('\r\n').slice(0, 2), ...rows].join('\r\n');
+
+test('a file counts as stale only when both dates are old', async () => {
+  respond = async () =>
+    csvOf(
+      folder('C:\\', 900 * MB, 4, 0, ',1,1,1,0'),
+      file('C:\\old.bin', 200 * MB),
+      file('C:\\opened.bin', 200 * MB, recent),
+      file('C:\\edited.bin', 200 * MB, OLD, recent),
+      file('C:\\nodate.bin', 200 * MB, NO_DATE),
+    );
+  const tracked = await handleStaleFiles(service, 'C:\\');
+  assert.deepEqual(tracked.files.map((f) => f.path), ['C:\\old.bin', 'C:\\nodate.bin']);
+  assert.equal(tracked.files[0].created, '2019.01.01 10:00:00');
+  assert.equal(tracked.files[1].lastAccessed, undefined);
+
+  service.isLastAccessTracked = async () => false;
+  const untracked = await handleStaleFiles(service, 'C:\\');
+  assert.equal(untracked.totalMatches.count, 3);
+  assert.match(untracked.staleBasedOn, /modified date only/);
+
+  const excluded = await handleStaleFiles(service, 'C:\\', 100, 90, 25, '*opened*');
+  assert.equal(excluded.totalMatches.count, 2);
+});
+
+test('clutter hunt reports evidence, counts everything once and gives no verdict', async () => {
+  respond = async () =>
+    csvOf(
+      folder('C:\\', 900 * MB, 30000, 9, ',1,1,1,0'),
+      folder('C:\\app\\', 300 * MB, 9000, 3),
+      folder('C:\\app\\node_modules\\', 200 * MB, 8000, 2),
+      folder('C:\\app\\node_modules\\x\\dist\\', 90 * MB, 6000, 0),
+      folder('C:\\app\\dist\\', 50 * MB, 10, 0),
+      folder('C:\\photos\\', 500 * MB, 7000, 1),
+      folder('C:\\photos\\2020\\', 400 * MB, 6000, 0),
+      folder('C:\\distance\\', 40 * MB, 10, 0),
+    );
+  const res = await handleClutterHunt(service, 'C:\\', 20, 2);
+  assert.equal(res.totalMatches.count, 3);
+  assert.equal(res.totalMatches.sizeBytes, 750 * MB);
+  assert.equal(res.notShown.sizeBytes, 50 * MB);
+  assert.equal(res.byCategory.build_artifact.count, 1);
+  assert.deepEqual(res.candidates.map((c) => [c.path, c.matchedBy]), [
+    ['C:\\photos\\', '5000+ files in under 1 GB'],
+    ['C:\\app\\node_modules\\', 'folder name node_modules'],
+  ]);
+  assert.ok(!('lastAccessed' in res.candidates[0]), 'scanning changes the access date of folders');
+  assert.doesNotMatch(JSON.stringify(res), /rebuildable|guidance|safe/i);
+
+  const excluded = await handleClutterHunt(service, 'C:\\', 20, 30, '*\\node_modules\\*|*\\photos\\*');
+  assert.deepEqual(excluded.candidates.map((c) => c.path), ['C:\\app\\dist\\']);
+});
+
+test('nearby files are listed next to a candidate folder', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'wiztree-nearby-'));
+  t.after(() => fs.rmSync(project, { recursive: true }));
+  fs.writeFileSync(path.join(project, 'package.json'), '');
+  fs.mkdirSync(path.join(project, 'node_modules'));
+  respond = async () => csvOf(folder(`${project}\\`, 90 * MB, 9, 1), folder(`${project}\\node_modules\\`, 90 * MB, 9, 0));
+  const res = await handleClutterHunt(service, project);
+  assert.deepEqual(res.candidates[0].nearbyFiles, ['package.json']);
+});
+
+test('only existing folders on local drives are scanned', async () => {
+  delete service.assertFolder;
+  for (const bad of ['\\\\server\\share', '//server/share', '/export=C:\\x', 'Users', 'C:Users', '\\\\?\\C:\\Users', '']) {
+    await assert.rejects(handleDrillDown(service, bad), /not a full path on a local drive/, bad);
+  }
+  await assert.rejects(handleDrillDown(service, path.join(os.tmpdir(), 'no-such-folder')), /Folder not found/);
+  await assert.rejects(handleDrillDown(service, process.execPath), /Not a folder|Folder not found/);
+  await assert.rejects(handleOverview(service, 'C:\\Users'), /not a drive letter/);
+  assert.deepEqual(started, []);
+});
+
 // Expected values were recorded from WizTree 4.32 /filter.
 test('path filter follows WizTree rules', () => {
   const names = ['my.iso.bak', 'a, b .iso', 'noext.', 'B.ISO', 'a.iso', 'a22.dat', 'a1.dat', 'sub\\movie.mp4'];
@@ -200,6 +288,7 @@ test('path filter follows WizTree rules', () => {
 
 test('LargestItems keeps the largest of many', () => {
   const largest = new LargestItems(3);
-  for (let i = 0; i < 5000; i++) largest.add({ sizeBytes: (i * 7919) % 5000 });
+  for (let i = 0; i < 5000; i++) largest.add({ sizeBytes: (i * 7919) % 5000, allocatedBytes: 0 });
   assert.deepEqual(largest.toArray().map((i) => i.sizeBytes), [4999, 4998, 4997]);
+  assert.equal(largest.notShown().count, 4997);
 });

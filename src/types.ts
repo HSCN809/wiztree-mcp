@@ -3,6 +3,8 @@ export interface WizTreeRecord {
   sizeBytes: number;
   allocatedBytes: number;
   modified: string;
+  created?: string;
+  accessed?: string;
   attributes: number;
   files: number;
   folders: number;

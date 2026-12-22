@@ -33,19 +33,19 @@ if (args.includes('uninstall')) {
 
 // Start MCP Server
 const wiztree = new WizTreeService();
-const exePath = wiztree.getExecutablePath();
-
-if (!exePath) {
-  console.error(
-    '[ERROR] WizTree executable not found! Please install WizTree or set the WIZTREE_EXE environment variable.'
-  );
-  process.exit(1);
-}
-
 const server = new McpServer({
   name: 'wiztree-mcp',
   version: '1.0.0',
 });
+
+const limitParam = z.number().int().min(1).max(100).optional();
+
+const filterExcludeParam = z
+  .string()
+  .optional()
+  .describe(
+    'Paths to exclude, separated by "|" (e.g. "*.iso|*\\Backup\\*"). Folders that contain excluded items still count them in their size.'
+  );
 
 const rescanParam = z
   .boolean()
@@ -53,6 +53,8 @@ const rescanParam = z
   .describe(
     'Results may reuse a scan up to 10 minutes old (see scannedAt). Set true to scan again, e.g. after files were deleted.'
   );
+
+const readOnly = { readOnlyHint: true, openWorldHint: false };
 
 async function runTool(
   name: string,
@@ -92,9 +94,10 @@ server.tool(
     drive: z
       .string()
       .optional()
-      .describe('Drive letter or path (e.g. "C:" or "D:"). Defaults to "C:".'),
+      .describe('Drive letter (e.g. "C:" or "D:"). Defaults to "C:".'),
     rescan: rescanParam,
   },
+  readOnly,
   async ({ drive, rescan }, extra) => {
     return runTool('wiztree_overview', rescan, extra, (control) =>
       handleOverview(wiztree, drive || 'C:', control)
@@ -110,14 +113,14 @@ server.tool(
     folderPath: z.string().describe('Absolute folder path to inspect (e.g. "C:\\Users\\User\\AppData").'),
     depth: z
       .number()
+      .int()
+      .min(0)
       .optional()
-      .describe('Depth levels to inspect (default 1 for direct children).'),
-    limit: z
-      .number()
-      .optional()
-      .describe('Maximum number of items to return (default 20).'),
+      .describe('Depth levels to list: 1 = direct children (default), 0 = unlimited. Beyond 1, folder sizes include items listed below them, so do not add sizes together.'),
+    limit: limitParam.describe('Maximum number of items to return (default 20).'),
     rescan: rescanParam,
   },
+  readOnly,
   async ({ folderPath, depth, limit, rescan }, extra) => {
     return runTool('wiztree_drill_down', rescan, extra, (control) =>
       handleDrillDown(wiztree, folderPath, depth ?? 1, limit ?? 20, control)
@@ -133,22 +136,18 @@ server.tool(
     targetPath: z.string().describe('Target folder or drive (e.g. "C:\\" or "C:\\Users").'),
     minSizeMb: z
       .number()
+      .min(0)
       .optional()
       .describe('Minimum file size in megabytes (default 50 MB).'),
     filter: z
       .string()
       .optional()
       .describe('File pattern filter (e.g. "*.iso|*.vmdk|*.mp4").'),
-    filterExclude: z
-      .string()
-      .optional()
-      .describe('Patterns to exclude.'),
-    limit: z
-      .number()
-      .optional()
-      .describe('Max files to return (default 25).'),
+    filterExclude: filterExcludeParam,
+    limit: limitParam.describe('Max files to return (default 25).'),
     rescan: rescanParam,
   },
+  readOnly,
   async ({ targetPath, minSizeMb, filter, filterExclude, limit, rescan }, extra) => {
     return runTool('wiztree_top_files', rescan, extra, (control) =>
       handleTopFiles(
@@ -167,29 +166,30 @@ server.tool(
 // Tool 4: Clutter Hunt (Agentic Storage Cleanup)
 server.tool(
   'wiztree_clutter_hunt',
-  'Autonomous disk cleanup hunter: searches for rebuildable dependencies (node_modules), dev/package caches (npm, gradle, pip), build outputs (dist, target, build), system temp/crash dumps, and high-file-density cluster hogs. Provides rich metadata (age, category, rebuildable status) for AI confidence scoring.',
+  'List cleanup candidates: folders named like dependencies, caches, build outputs or temp data, folders with very many small files, and old installers. Candidates are selected by name only, so judge them by the returned metadata and ask the user before deleting anything.',
   {
     targetPath: z
       .string()
       .optional()
-      .describe('Target folder to hunt inside (e.g. "C:\\Users" or "C:\\Projects"). Defaults to "C:\\Users".'),
+      .describe('Target folder to hunt inside (e.g. "C:\\Users" or "C:\\Projects"). Defaults to the current user folder.'),
     minSizeMb: z
       .number()
+      .min(0)
       .optional()
       .describe('Minimum size threshold in MB for clutter items (default 20 MB).'),
-    limit: z
-      .number()
-      .optional()
-      .describe('Maximum candidates to return (default 30).'),
+    limit: limitParam.describe('Maximum candidates to return (default 30).'),
+    filterExclude: filterExcludeParam,
     rescan: rescanParam,
   },
-  async ({ targetPath, minSizeMb, limit, rescan }, extra) => {
+  readOnly,
+  async ({ targetPath, minSizeMb, limit, filterExclude, rescan }, extra) => {
     return runTool('wiztree_clutter_hunt', rescan, extra, (control) =>
       handleClutterHunt(
         wiztree,
         targetPath || process.env.USERPROFILE || 'C:\\Users',
         minSizeMb ?? 20,
         limit ?? 30,
+        filterExclude,
         control
       )
     );
@@ -202,12 +202,10 @@ server.tool(
   'Analyze storage consumption grouped by file extension to discover which file types consume the most space in a given path.',
   {
     targetPath: z.string().describe('Target folder or drive to analyze (e.g. "C:\\Users\\User\\Downloads").'),
-    limit: z
-      .number()
-      .optional()
-      .describe('Maximum number of extension groups to return (default 15).'),
+    limit: limitParam.describe('Maximum number of extension groups to return (default 15).'),
     rescan: rescanParam,
   },
+  readOnly,
   async ({ targetPath, limit, rescan }, extra) => {
     return runTool('wiztree_extension_stats', rescan, extra, (control) =>
       handleExtensionStats(wiztree, targetPath, limit ?? 15, control)
@@ -218,24 +216,26 @@ server.tool(
 // Tool 6: Stale Files
 server.tool(
   'wiztree_find_stale',
-  'Locate large files that have not been modified or accessed for a prolonged period (dormant archives, forgotten ISOs, old installers).',
+  'Locate large files that were neither modified nor accessed for a given number of days, with their created, modified and last accessed dates.',
   {
     targetPath: z.string().describe('Target folder to search inside (e.g. "C:\\Users\\User").'),
     minSizeMb: z
       .number()
+      .min(0)
       .optional()
       .describe('Minimum size threshold in MB (default 100 MB).'),
     daysOld: z
       .number()
+      .int()
+      .min(0)
       .optional()
-      .describe('Minimum days untouched (default 90 days).'),
-    limit: z
-      .number()
-      .optional()
-      .describe('Maximum files to return (default 25).'),
+      .describe('Minimum days since both the last modification and the last access (default 90).'),
+    limit: limitParam.describe('Maximum files to return (default 25).'),
+    filterExclude: filterExcludeParam,
     rescan: rescanParam,
   },
-  async ({ targetPath, minSizeMb, daysOld, limit, rescan }, extra) => {
+  readOnly,
+  async ({ targetPath, minSizeMb, daysOld, limit, filterExclude, rescan }, extra) => {
     return runTool('wiztree_find_stale', rescan, extra, (control) =>
       handleStaleFiles(
         wiztree,
@@ -243,6 +243,7 @@ server.tool(
         minSizeMb ?? 100,
         daysOld ?? 90,
         limit ?? 25,
+        filterExclude,
         control
       )
     );

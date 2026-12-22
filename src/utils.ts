@@ -30,19 +30,65 @@ export function createPathFilter(patterns: string): (filePath: string) => boolea
   return (filePath) => regex.test(filePath);
 }
 
-/** Keeps only the largest items in memory while records are streamed. */
-export class LargestItems<T extends { sizeBytes: number }> {
+interface Sized {
+  sizeBytes: number;
+  allocatedBytes: number;
+}
+
+/** Allocated size is the disk space that deleting the item would free. */
+export function sizeFields({ sizeBytes, allocatedBytes }: Sized) {
+  return {
+    sizeFormatted: formatBytes(sizeBytes),
+    sizeBytes,
+    allocatedFormatted: formatBytes(allocatedBytes),
+    allocatedBytes,
+  };
+}
+
+export function percentOf(part: number, whole: number): string {
+  return whole > 0 ? ((part / whole) * 100).toFixed(1) + '%' : '0%';
+}
+
+export class SizeTotals implements Sized {
+  count = 0;
+  sizeBytes = 0;
+  allocatedBytes = 0;
+
+  add(item: Sized): void {
+    this.count++;
+    this.sizeBytes += item.sizeBytes;
+    this.allocatedBytes += item.allocatedBytes;
+  }
+
+  summary() {
+    return { count: this.count, ...sizeFields(this) };
+  }
+}
+
+/** Keeps only the largest items in memory while records are streamed, but totals all of them. */
+export class LargestItems<T extends Sized> {
+  readonly totals = new SizeTotals();
   private items: T[] = [];
 
   constructor(private readonly limit: number) {}
 
   add(item: T): void {
+    this.totals.add(item);
     this.items.push(item);
     if (this.items.length >= this.limit * 2 + 1000) this.items = this.toArray();
   }
 
   toArray(): T[] {
     return this.items.sort((a, b) => b.sizeBytes - a.sizeBytes).slice(0, this.limit);
+  }
+
+  notShown() {
+    const rest = new SizeTotals();
+    const shown = this.toArray();
+    rest.count = this.totals.count - shown.length;
+    rest.sizeBytes = this.totals.sizeBytes - shown.reduce((sum, i) => sum + i.sizeBytes, 0);
+    rest.allocatedBytes = this.totals.allocatedBytes - shown.reduce((sum, i) => sum + i.allocatedBytes, 0);
+    return rest.summary();
   }
 }
 
