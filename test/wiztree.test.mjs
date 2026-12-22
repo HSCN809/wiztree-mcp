@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { removeOrphanedExports, WizTreeService } from '../node_modules/.cache/test/wiztree.js';
 import { createPathFilter, LargestItems } from '../node_modules/.cache/test/utils.js';
 import { handleOverview } from '../node_modules/.cache/test/tools/overview.js';
@@ -167,6 +167,39 @@ test('a scan stops only when every request waiting for it is cancelled', async (
   assert.ok(!fs.existsSync(files[0]), 'the partial export is deleted');
 
   respond = async () => CSV;
+  assert.ok((await handleDrillDown(service, 'C:\\')).items.length > 0);
+});
+
+test('a fast scan waits for the administrator process and keeps the whole drive', async () => {
+  let elevated;
+  service.listWizTreePids = async () => (elevated ? [1, elevated.pid] : [1]);
+  service.runProcess = async (args) => {
+    started.push(args);
+    const target = args[1].slice('/export='.length);
+    const code = `setTimeout(()=>require('fs').writeFileSync(process.argv[1],process.argv[2]),300)`;
+    elevated = spawn(process.execPath, ['-e', code, target, CSV]);
+  };
+  const abort = new AbortController();
+  const cancelled = handleDrillDown(service, 'C:\\Users', 1, 20, { fastScan: true, signal: abort.signal });
+  await tick();
+  abort.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+
+  // The scan cannot be stopped, so the next request takes over its result.
+  assert.ok((await handleDrillDown(service, 'C:\\Users')).items.length > 0);
+  assert.ok((await handleOverview(service, 'C:')).topRootFolders.length > 0);
+  assert.equal(started.length, 1);
+  assert.equal(started[0][0], 'C:');
+  assert.ok(started[0].includes('/admin=1'));
+  assert.ok(service.getSavedScanTime('C:'));
+});
+
+test('a declined administrator prompt is reported and a normal scan still works', async () => {
+  const normal = service.runProcess;
+  service.listWizTreePids = async () => [1];
+  service.runProcess = async () => {};
+  await assert.rejects(handleDrillDown(service, 'C:\\', 1, 20, { fastScan: true }), /prompt was declined/);
+  service.runProcess = normal;
   assert.ok((await handleDrillDown(service, 'C:\\')).items.length > 0);
 });
 

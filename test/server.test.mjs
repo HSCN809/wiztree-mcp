@@ -20,7 +20,7 @@ test('the server starts without WizTree and validates its input', async (t) => {
   );
 
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 6);
+  assert.equal(tools.length, 7);
   for (const tool of tools) assert.equal(tool.annotations.readOnlyHint, true, tool.name);
 
   const call = async (name, args) => {
@@ -28,6 +28,11 @@ test('the server starts without WizTree and validates its input', async (t) => {
     assert.equal(res.isError, true);
     return res.content[0].text;
   };
+  const drives = JSON.parse((await client.callTool({ name: 'wiztree_list_drives' })).content[0].text).drives;
+  const system = drives.find((d) => d.drive === process.env.SystemDrive);
+  assert.ok(system.capacityBytes > system.freeSpaceBytes && system.freeSpaceBytes > 0);
+  assert.equal(system.recentScanAt, null);
+
   const folderPath = os.tmpdir();
   assert.match(await call('wiztree_drill_down', { folderPath }), /WizTree is not installed/);
   for (const bad of [{ limit: 0 }, { limit: 101 }, { limit: 1.5 }, { depth: -1 }]) {

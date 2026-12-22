@@ -12,6 +12,7 @@ import { handleTopFiles } from './tools/top_files.js';
 import { handleClutterHunt } from './tools/clutter_hunt.js';
 import { handleExtensionStats } from './tools/extension_stats.js';
 import { handleStaleFiles } from './tools/stale_files.js';
+import { handleListDrives } from './tools/list_drives.js';
 import { installMcp, uninstallMcp } from './installer.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -54,11 +55,18 @@ const rescanParam = z
     'Results may reuse a scan up to 10 minutes old (see scannedAt). Set true to scan again, e.g. after files were deleted.'
   );
 
+const fastScanParam = z
+  .boolean()
+  .optional()
+  .describe(
+    'Read the file table of the whole NTFS drive as administrator, which is usually faster but still takes a while on large drives. Windows shows the user an approval prompt. Default false. Only when a whole drive is to be scanned and wiztree_list_drives shows no recent scan of it, ask the user to choose between this and the normal scan, which needs no approval but can take minutes. Never set it without their consent.'
+  );
+
 const readOnly = { readOnlyHint: true, openWorldHint: false };
 
 async function runTool(
   name: string,
-  rescan: boolean | undefined,
+  options: ScanControl,
   extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
   handler: (control: ScanControl) => Promise<unknown>
 ): Promise<CallToolResult> {
@@ -77,7 +85,7 @@ async function runTool(
     }, 5000);
 
   try {
-    const res = await handler({ rescan, signal: extra.signal });
+    const res = await handler({ ...options, signal: extra.signal });
     return { content: [{ type: 'text', text: JSON.stringify(res, null, 2) }] };
   } catch (err: any) {
     return { isError: true, content: [{ type: 'text', text: `Error in ${name}: ${err.message}` }] };
@@ -96,10 +104,11 @@ server.tool(
       .optional()
       .describe('Drive letter (e.g. "C:" or "D:"). Defaults to "C:".'),
     rescan: rescanParam,
+    fastScan: fastScanParam,
   },
   readOnly,
-  async ({ drive, rescan }, extra) => {
-    return runTool('wiztree_overview', rescan, extra, (control) =>
+  async ({ drive, rescan, fastScan }, extra) => {
+    return runTool('wiztree_overview', { rescan, fastScan }, extra, (control) =>
       handleOverview(wiztree, drive || 'C:', control)
     );
   }
@@ -119,10 +128,11 @@ server.tool(
       .describe('Depth levels to list: 1 = direct children (default), 0 = unlimited. Beyond 1, folder sizes include items listed below them, so do not add sizes together.'),
     limit: limitParam.describe('Maximum number of items to return (default 20).'),
     rescan: rescanParam,
+    fastScan: fastScanParam,
   },
   readOnly,
-  async ({ folderPath, depth, limit, rescan }, extra) => {
-    return runTool('wiztree_drill_down', rescan, extra, (control) =>
+  async ({ folderPath, depth, limit, rescan, fastScan }, extra) => {
+    return runTool('wiztree_drill_down', { rescan, fastScan }, extra, (control) =>
       handleDrillDown(wiztree, folderPath, depth ?? 1, limit ?? 20, control)
     );
   }
@@ -146,10 +156,11 @@ server.tool(
     filterExclude: filterExcludeParam,
     limit: limitParam.describe('Max files to return (default 25).'),
     rescan: rescanParam,
+    fastScan: fastScanParam,
   },
   readOnly,
-  async ({ targetPath, minSizeMb, filter, filterExclude, limit, rescan }, extra) => {
-    return runTool('wiztree_top_files', rescan, extra, (control) =>
+  async ({ targetPath, minSizeMb, filter, filterExclude, limit, rescan, fastScan }, extra) => {
+    return runTool('wiztree_top_files', { rescan, fastScan }, extra, (control) =>
       handleTopFiles(
         wiztree,
         targetPath,
@@ -180,10 +191,11 @@ server.tool(
     limit: limitParam.describe('Maximum candidates to return (default 30).'),
     filterExclude: filterExcludeParam,
     rescan: rescanParam,
+    fastScan: fastScanParam,
   },
   readOnly,
-  async ({ targetPath, minSizeMb, limit, filterExclude, rescan }, extra) => {
-    return runTool('wiztree_clutter_hunt', rescan, extra, (control) =>
+  async ({ targetPath, minSizeMb, limit, filterExclude, rescan, fastScan }, extra) => {
+    return runTool('wiztree_clutter_hunt', { rescan, fastScan }, extra, (control) =>
       handleClutterHunt(
         wiztree,
         targetPath || process.env.USERPROFILE || 'C:\\Users',
@@ -204,10 +216,11 @@ server.tool(
     targetPath: z.string().describe('Target folder or drive to analyze (e.g. "C:\\Users\\User\\Downloads").'),
     limit: limitParam.describe('Maximum number of extension groups to return (default 15).'),
     rescan: rescanParam,
+    fastScan: fastScanParam,
   },
   readOnly,
-  async ({ targetPath, limit, rescan }, extra) => {
-    return runTool('wiztree_extension_stats', rescan, extra, (control) =>
+  async ({ targetPath, limit, rescan, fastScan }, extra) => {
+    return runTool('wiztree_extension_stats', { rescan, fastScan }, extra, (control) =>
       handleExtensionStats(wiztree, targetPath, limit ?? 15, control)
     );
   }
@@ -233,10 +246,11 @@ server.tool(
     limit: limitParam.describe('Maximum files to return (default 25).'),
     filterExclude: filterExcludeParam,
     rescan: rescanParam,
+    fastScan: fastScanParam,
   },
   readOnly,
-  async ({ targetPath, minSizeMb, daysOld, limit, filterExclude, rescan }, extra) => {
-    return runTool('wiztree_find_stale', rescan, extra, (control) =>
+  async ({ targetPath, minSizeMb, daysOld, limit, filterExclude, rescan, fastScan }, extra) => {
+    return runTool('wiztree_find_stale', { rescan, fastScan }, extra, (control) =>
       handleStaleFiles(
         wiztree,
         targetPath,
@@ -248,6 +262,15 @@ server.tool(
       )
     );
   }
+);
+
+// Tool 7: List Drives
+server.tool(
+  'wiztree_list_drives',
+  'List the local drives of this PC with type, file system, capacity and free space, and when each was last scanned in full. Does not scan anything.',
+  {},
+  readOnly,
+  async (_args, extra) => runTool('wiztree_list_drives', {}, extra, ({ signal }) => handleListDrives(wiztree, signal))
 );
 
 // Connect via stdio

@@ -7,6 +7,7 @@ import { createPathFilter } from './utils.js';
 
 export interface ScanControl {
   rescan?: boolean;
+  fastScan?: boolean; // reads the drive's file table as administrator, behind a Windows prompt
   signal?: AbortSignal;
 }
 
@@ -27,6 +28,7 @@ interface RunningScan {
   target: string;
   controller: AbortController;
   waiters: number;
+  canStop: boolean;
   done: Promise<CompletedScan>;
 }
 
@@ -48,6 +50,23 @@ function normalizeTarget(targetPath: string): string {
 // WizTree writes 1899.12.30 when it has no date.
 function parseDate(value: string | undefined): string | undefined {
   return value && !value.startsWith('1899') ? value : undefined;
+}
+
+/** Runs a program from System32 by full path; a bare name could run a file planted in the working directory. */
+export function runSystemTool(name: string, args: string[], signal?: AbortSignal): Promise<string> {
+  const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
+  return new Promise((resolve, reject) => {
+    execFile(exe, args, { windowsHide: true, signal }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
+  });
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err: any) {
+    return err.code !== 'ESRCH'; // EPERM: running as administrator
+  }
 }
 
 function covers(scanned: string, target: string): boolean {
@@ -76,11 +95,7 @@ export function removeOrphanedExports(): void {
   for (const name of fs.readdirSync(os.tmpdir())) {
     const pid = /^wiztree-mcp_(\d+)_\w+\.csv$/.exec(name)?.[1];
     if (!pid) continue;
-    try {
-      process.kill(Number(pid), 0);
-    } catch (err: any) {
-      if (err.code === 'ESRCH') removeFile(path.join(os.tmpdir(), name));
-    }
+    if (!isRunning(Number(pid))) removeFile(path.join(os.tmpdir(), name));
   }
 }
 
@@ -133,7 +148,7 @@ export class WizTreeService {
 
     // A parent scan does not list folders behind junctions or folders created after it.
     if (!found && scan.target !== target) {
-      scan = await this.getScan(target, options, (scanned) => scanned === target);
+      scan = await this.getScan(target, { signal: options.signal }, (scanned) => scanned === target);
       await this.readScan(scan, target, options, onRecord);
     }
 
@@ -141,20 +156,17 @@ export class WizTreeService {
   }
 
   /** Whether Windows records last access dates; without that they must not be used as evidence. */
-  public isLastAccessTracked(): Promise<boolean> {
-    return new Promise((resolve) => {
-      execFile(
-        // Full path: a bare name could run a reg.exe planted in the working directory.
-        path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe'),
-        ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem', '/v', 'NtfsDisableLastAccessUpdate'],
-        { windowsHide: true },
-        (err, stdout) => {
-          const value = /0x([0-9a-f]+)/i.exec(stdout)?.[1];
-          // The lowest bit is set when updates are disabled, by the user or by Windows.
-          resolve(!err && value !== undefined && parseInt(value, 16) % 2 === 0);
-        }
-      );
-    });
+  public async isLastAccessTracked(): Promise<boolean> {
+    const key = 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem';
+    const output = await runSystemTool('reg.exe', ['query', key, '/v', 'NtfsDisableLastAccessUpdate']).catch(() => '');
+    const value = /0x([0-9a-f]+)/i.exec(output)?.[1];
+    // The lowest bit is set when updates are disabled, by the user or by Windows.
+    return value !== undefined && parseInt(value, 16) % 2 === 0;
+  }
+
+  /** When the scan that a request for this drive would reuse was made. */
+  public getSavedScanTime(drive: string): string | undefined {
+    return this.scans.find((s) => s.target === drive)?.startedAt.toISOString();
   }
 
   private assertFolder(target: string): void {
@@ -167,6 +179,14 @@ export class WizTreeService {
       return; // Windows may refuse access here to folders that WizTree can still list.
     }
     if (!stats.isDirectory()) throw new Error(`Not a folder: ${target}`);
+
+    let realPath = target;
+    try {
+      realPath = fs.realpathSync.native(`${target}\\`);
+    } catch {
+      // Some virtual drives cannot be resolved; they are not network shares.
+    }
+    if (realPath.startsWith('\\\\')) throw new Error(`${target} is on the network. Only local drives are supported.`);
   }
 
   public async shutdown(): Promise<void> {
@@ -177,7 +197,7 @@ export class WizTreeService {
 
   private async getScan(
     target: string,
-    { rescan, signal }: ScanControl,
+    { rescan, fastScan, signal }: ScanControl,
     isUsable: (scanned: string) => boolean
   ): Promise<CompletedScan> {
     while (true) {
@@ -186,7 +206,8 @@ export class WizTreeService {
       const saved = this.scans.find((s) => isUsable(s.target) && fs.existsSync(s.file));
       if (saved && !rescan) return saved;
 
-      if (!this.running) this.running = this.startScan(target);
+      // A fast scan reads the file table of the whole drive anyway, so all of it is kept.
+      if (!this.running) this.running = this.startScan(fastScan ? target.slice(0, 2) : target, fastScan);
       const running = this.running;
 
       if (running.controller.signal.aborted || !isUsable(running.target)) {
@@ -199,17 +220,19 @@ export class WizTreeService {
         return await orAborted(running.done, signal);
       } finally {
         running.waiters--;
-        if (running.waiters === 0) running.controller.abort(new Error('Scan was cancelled'));
+        if (running.waiters === 0 && running.canStop) running.controller.abort(new Error('Scan was cancelled'));
       }
     }
   }
 
-  private startScan(target: string): RunningScan {
+  private startScan(target: string, fastScan = false): RunningScan {
     const controller = new AbortController();
-    return { target, controller, waiters: 0, done: this.exportCsv(target, controller) };
+    // Windows does not let this process stop WizTree once it runs as administrator, so a cancelled
+    // fast scan finishes in the background and its result is kept.
+    return { target, controller, waiters: 0, canStop: !fastScan, done: this.exportCsv(target, controller, fastScan) };
   }
 
-  private async exportCsv(target: string, controller: AbortController): Promise<CompletedScan> {
+  private async exportCsv(target: string, controller: AbortController, fastScan: boolean): Promise<CompletedScan> {
     const file = path.join(
       os.tmpdir(),
       `wiztree-mcp_${process.pid}_${Math.random().toString(36).substring(2, 10)}.csv`
@@ -221,10 +244,9 @@ export class WizTreeService {
     );
 
     try {
-      await this.runProcess(
-        [target, `/export=${file}`, '/sortby=1', '/exportfiles=1', '/exportfolders=1', '/exportalldates=1'],
-        controller.signal
-      );
+      const args = [target, `/export=${file}`, '/sortby=1', '/exportfiles=1', '/exportfolders=1', '/exportalldates=1'];
+      if (fastScan) await this.runElevated([...args, '/admin=1'], file, controller.signal);
+      else await this.runProcess(args, controller.signal);
       for (let retries = 15; !fs.existsSync(file) && retries > 0; retries--) {
         await new Promise((r) => setTimeout(r, 100));
       }
@@ -248,6 +270,29 @@ export class WizTreeService {
   private dropScan(scan: CompletedScan): void {
     this.scans = this.scans.filter((s) => s !== scan);
     removeFile(scan.file);
+  }
+
+  /** With /admin=1 WizTree restarts itself as administrator, and only the second process does the scan. */
+  private async runElevated(args: string[], file: string, signal: AbortSignal): Promise<void> {
+    const before = await this.listWizTreePids();
+    await this.runProcess(args, signal);
+    const elevated = (await this.listWizTreePids()).find((pid) => !before.includes(pid));
+
+    if (elevated === undefined && !fs.existsSync(file)) {
+      // WizTree reports a declined prompt only by exiting without a second process.
+      throw new Error(
+        'The fast scan did not start: the Windows administrator prompt was declined. Use fastScan=false for a normal scan.'
+      );
+    }
+    while (elevated !== undefined && isRunning(elevated)) {
+      signal.throwIfAborted();
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+
+  private async listWizTreePids(): Promise<number[]> {
+    const output = await runSystemTool('tasklist.exe', ['/fi', 'imagename eq WizTree*', '/fo', 'csv', '/nh']);
+    return [...output.matchAll(/^"[^"]+","(\d+)"/gm)].map((m) => Number(m[1]));
   }
 
   private runProcess(args: string[], signal: AbortSignal): Promise<void> {
