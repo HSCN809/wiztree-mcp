@@ -2,9 +2,11 @@ import { runSystemTool, WizTreeService } from '../wiztree.js';
 import { formatBytes, percentOf } from '../utils.js';
 
 // Types 2 and 3 are removable and fixed disks; network drives (4) are left out on purpose.
+// DriveInfo asks Windows directly; the WMI service behind Get-CimInstance can be slow to answer.
 const QUERY = `[Console]::OutputEncoding = [Text.Encoding]::UTF8
-ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2 or DriveType=3' |
-  Select-Object DeviceID,VolumeName,FileSystem,DriveType,Size,FreeSpace)`;
+ConvertTo-Json -Compress -InputObject @([IO.DriveInfo]::GetDrives() |
+  Where-Object { $_.DriveType -in 2,3 -and $_.IsReady } |
+  Select-Object Name,VolumeLabel,DriveFormat,DriveType,TotalSize,TotalFreeSpace)`;
 
 export async function handleListDrives(wiztree: WizTreeService, signal?: AbortSignal) {
   const output = await runSystemTool(
@@ -16,18 +18,18 @@ export async function handleListDrives(wiztree: WizTreeService, signal?: AbortSi
 
   return {
     drives: disks
-      .filter((d) => d.Size) // empty card readers report no size
+      .filter((d) => d.TotalSize) // a disk removed during the query reports no size
       .map((d) => ({
-        drive: d.DeviceID,
-        label: d.VolumeName || '',
+        drive: d.Name.slice(0, 2),
+        label: d.VolumeLabel || '',
         type: d.DriveType === 2 ? 'removable' : 'fixed',
-        fileSystem: d.FileSystem,
-        capacityFormatted: formatBytes(d.Size),
-        capacityBytes: d.Size,
-        freeSpaceFormatted: formatBytes(d.FreeSpace),
-        freeSpaceBytes: d.FreeSpace,
-        freePercentage: percentOf(d.FreeSpace, d.Size),
-        recentScanAt: wiztree.getSavedScanTime(d.DeviceID) ?? null,
+        fileSystem: d.DriveFormat,
+        capacityFormatted: formatBytes(d.TotalSize),
+        capacityBytes: d.TotalSize,
+        freeSpaceFormatted: formatBytes(d.TotalFreeSpace),
+        freeSpaceBytes: d.TotalFreeSpace,
+        freePercentage: percentOf(d.TotalFreeSpace, d.TotalSize),
+        recentScanAt: wiztree.getSavedScanTime(d.Name.slice(0, 2)) ?? null,
       })),
   };
 }
