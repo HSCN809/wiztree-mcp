@@ -1,4 +1,5 @@
-import { WizTreeService } from '../wiztree.js';
+import { ScanControl, WizTreeService } from '../wiztree.js';
+import { WizTreeRecord } from '../types.js';
 import { formatBytes, daysBetween } from '../utils.js';
 import * as os from 'os';
 
@@ -25,22 +26,16 @@ export async function handleClutterHunt(
   wiztree: WizTreeService,
   targetPath: string = process.env.USERPROFILE || os.homedir(),
   minSizeMb: number = 20,
-  limit: number = 30
+  limit: number = 30,
+  control: ScanControl = {}
 ) {
   const normPath = targetPath.trim();
   const minSizeBytes = minSizeMb * 1024 * 1024;
   const candidates: ClutterCandidate[] = [];
 
-  // 1. Scan for folders with clutter patterns
-  const folderRecords = await wiztree.scan({
-    targetPath: normPath,
-    exportFiles: false,
-    exportFolders: true,
-    sortBy: 1,
-  });
-
-  for (const r of folderRecords) {
-    if (r.sizeBytes < minSizeBytes && r.files < 3000) continue;
+  // Folders with clutter patterns
+  const checkFolder = (r: WizTreeRecord) => {
+    if (r.sizeBytes < minSizeBytes && r.files < 3000) return;
     const lower = r.fileName.toLowerCase();
     const age = daysBetween(r.modified);
 
@@ -58,7 +53,7 @@ export async function handleClutterHunt(
         ageDays: age,
         context: 'Node.js dependency tree. Rebuildable via package manager (npm/yarn/pnpm install).',
       });
-      continue;
+      return;
     }
 
     // Dev Caches & Package Managers
@@ -82,7 +77,7 @@ export async function handleClutterHunt(
         ageDays: age,
         context: 'Package manager or build cache. Can be safely pruned without breaking projects.',
       });
-      continue;
+      return;
     }
 
     // Build Outputs
@@ -108,7 +103,7 @@ export async function handleClutterHunt(
         ageDays: age,
         context: 'Compiled build artifact directory. Recreatable via project build commands.',
       });
-      continue;
+      return;
     }
 
     // Temp & Crash Dumps
@@ -125,7 +120,7 @@ export async function handleClutterHunt(
         ageDays: age,
         context: 'Operating system or user temporary cache directory.',
       });
-      continue;
+      return;
     }
 
     // High File Density (Cluster Slack / Performance Hog)
@@ -143,19 +138,11 @@ export async function handleClutterHunt(
         context: `Contains ${r.files.toLocaleString()} small files. High cluster slack and indexer overhead.`,
       });
     }
-  }
+  };
 
-  // 2. Scan for leftover setup/installer binaries older than 30 days
-  const installerRecords = await wiztree.scan({
-    targetPath: normPath,
-    filter: '*.exe|*.msi|*.iso',
-    exportFiles: true,
-    exportFolders: false,
-    sortBy: 1,
-  });
-
-  for (const r of installerRecords) {
-    if (r.sizeBytes < minSizeBytes) continue;
+  // Leftover setup/installer binaries
+  const checkInstaller = (r: WizTreeRecord) => {
+    if (r.sizeBytes < minSizeBytes || !/\.(exe|msi|iso)$/i.test(r.fileName)) return;
     const lower = r.fileName.toLowerCase();
     const age = daysBetween(r.modified);
 
@@ -176,7 +163,12 @@ export async function handleClutterHunt(
         context: `Setup/installer file in user folder untouched for ${age} days.`,
       });
     }
-  }
+  };
+
+  const { scannedAt } = await wiztree.scan({ ...control, targetPath: normPath }, (r) => {
+    if (r.isFolder) checkFolder(r);
+    else checkInstaller(r);
+  });
 
   // Deduplicate and sort by size descending (parents before children on equal size)
   const sorted = Array.from(new Map(candidates.map((c) => [c.path.toLowerCase(), c])).values())
@@ -196,6 +188,7 @@ export async function handleClutterHunt(
   const totalReclaimableBytes = unique.reduce((acc, cur) => acc + cur.sizeBytes, 0);
 
   return {
+    scannedAt,
     searchedPath: normPath,
     totalCandidateCount: unique.length,
     potentialReclaimableSpace: formatBytes(totalReclaimableBytes),

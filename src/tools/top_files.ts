@@ -1,5 +1,6 @@
-import { WizTreeService } from '../wiztree.js';
-import { formatBytes } from '../utils.js';
+import { ScanControl, WizTreeService } from '../wiztree.js';
+import { WizTreeRecord } from '../types.js';
+import { formatBytes, LargestItems } from '../utils.js';
 
 export async function handleTopFiles(
   wiztree: WizTreeService,
@@ -7,25 +8,23 @@ export async function handleTopFiles(
   minSizeMb: number = 50,
   filter?: string,
   filterExclude?: string,
-  limit: number = 25
+  limit: number = 25,
+  control: ScanControl = {}
 ) {
   const normPath = targetPath.trim();
 
-  const records = await wiztree.scan({
-    targetPath: normPath,
-    exportFiles: true,
-    exportFolders: false,
-    filter,
-    filterExclude,
-    sortBy: 1,
-  });
-
   const minSizeBytes = minSizeMb * 1024 * 1024;
-  // WizTree's sortBy only orders within each folder, so sort the files globally here.
-  const filtered = records
-    .filter((r) => !r.isFolder && r.sizeBytes >= minSizeBytes)
-    .sort((a, b) => b.sizeBytes - a.sizeBytes)
-    .slice(0, limit)
+  // WizTree's sortBy only orders within each folder, so the largest files are picked globally here.
+  const largest = new LargestItems<WizTreeRecord>(limit);
+  const { scannedAt } = await wiztree.scan(
+    { ...control, targetPath: normPath, filter, filterExclude },
+    (r) => {
+      if (!r.isFolder && r.sizeBytes >= minSizeBytes) largest.add(r);
+    }
+  );
+
+  const filtered = largest
+    .toArray()
     .map((r) => ({
       path: r.fileName,
       sizeFormatted: formatBytes(r.sizeBytes),
@@ -34,6 +33,7 @@ export async function handleTopFiles(
     }));
 
   return {
+    scannedAt,
     searchedPath: normPath,
     filter: filter || 'all',
     minSizeMb,

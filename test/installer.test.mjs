@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getClientTargets, installMcp, uninstallMcp } from '../src/installer.ts';
+import { getClientTargets, installMcp, uninstallMcp } from '../node_modules/.cache/test/installer.js';
 
 const SERVER = 'C:\\tools\\wiztree-mcp\\dist\\index.js';
 const ENV_KEYS = ['USERPROFILE', 'HOME', 'APPDATA'];

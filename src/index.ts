@@ -3,7 +3,9 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { fileURLToPath } from 'url';
 import * as path from 'path';
-import { WizTreeService } from './wiztree.js';
+import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import type { CallToolResult, ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
+import { removeOrphanedExports, ScanControl, WizTreeService } from './wiztree.js';
 import { handleOverview } from './tools/overview.js';
 import { handleDrillDown } from './tools/drill_down.js';
 import { handleTopFiles } from './tools/top_files.js';
@@ -45,6 +47,43 @@ const server = new McpServer({
   version: '1.0.0',
 });
 
+const rescanParam = z
+  .boolean()
+  .optional()
+  .describe(
+    'Results may reuse a scan up to 10 minutes old (see scannedAt). Set true to scan again, e.g. after files were deleted.'
+  );
+
+async function runTool(
+  name: string,
+  rescan: boolean | undefined,
+  extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+  handler: (control: ScanControl) => Promise<unknown>
+): Promise<CallToolResult> {
+  const progressToken = extra._meta?.progressToken;
+  const startedAt = Date.now();
+  const timer =
+    progressToken !== undefined &&
+    setInterval(() => {
+      const seconds = Math.round((Date.now() - startedAt) / 1000);
+      extra
+        .sendNotification({
+          method: 'notifications/progress',
+          params: { progressToken, progress: seconds, message: `Scanning, ${seconds}s elapsed` },
+        })
+        .catch(() => {});
+    }, 5000);
+
+  try {
+    const res = await handler({ rescan, signal: extra.signal });
+    return { content: [{ type: 'text', text: JSON.stringify(res, null, 2) }] };
+  } catch (err: any) {
+    return { isError: true, content: [{ type: 'text', text: `Error in ${name}: ${err.message}` }] };
+  } finally {
+    if (timer) clearInterval(timer);
+  }
+}
+
 // Tool 1: Overview
 server.tool(
   'wiztree_overview',
@@ -54,19 +93,12 @@ server.tool(
       .string()
       .optional()
       .describe('Drive letter or path (e.g. "C:" or "D:"). Defaults to "C:".'),
+    rescan: rescanParam,
   },
-  async ({ drive }) => {
-    try {
-      const res = await handleOverview(wiztree, drive || 'C:');
-      return {
-        content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
-      };
-    } catch (err: any) {
-      return {
-        isError: true,
-        content: [{ type: 'text', text: `Error in wiztree_overview: ${err.message}` }],
-      };
-    }
+  async ({ drive, rescan }, extra) => {
+    return runTool('wiztree_overview', rescan, extra, (control) =>
+      handleOverview(wiztree, drive || 'C:', control)
+    );
   }
 );
 
@@ -84,19 +116,12 @@ server.tool(
       .number()
       .optional()
       .describe('Maximum number of items to return (default 20).'),
+    rescan: rescanParam,
   },
-  async ({ folderPath, depth, limit }) => {
-    try {
-      const res = await handleDrillDown(wiztree, folderPath, depth ?? 1, limit ?? 20);
-      return {
-        content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
-      };
-    } catch (err: any) {
-      return {
-        isError: true,
-        content: [{ type: 'text', text: `Error in wiztree_drill_down: ${err.message}` }],
-      };
-    }
+  async ({ folderPath, depth, limit, rescan }, extra) => {
+    return runTool('wiztree_drill_down', rescan, extra, (control) =>
+      handleDrillDown(wiztree, folderPath, depth ?? 1, limit ?? 20, control)
+    );
   }
 );
 
@@ -122,26 +147,20 @@ server.tool(
       .number()
       .optional()
       .describe('Max files to return (default 25).'),
+    rescan: rescanParam,
   },
-  async ({ targetPath, minSizeMb, filter, filterExclude, limit }) => {
-    try {
-      const res = await handleTopFiles(
+  async ({ targetPath, minSizeMb, filter, filterExclude, limit, rescan }, extra) => {
+    return runTool('wiztree_top_files', rescan, extra, (control) =>
+      handleTopFiles(
         wiztree,
         targetPath,
         minSizeMb ?? 50,
         filter,
         filterExclude,
-        limit ?? 25
-      );
-      return {
-        content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
-      };
-    } catch (err: any) {
-      return {
-        isError: true,
-        content: [{ type: 'text', text: `Error in wiztree_top_files: ${err.message}` }],
-      };
-    }
+        limit ?? 25,
+        control
+      )
+    );
   }
 );
 
@@ -162,24 +181,18 @@ server.tool(
       .number()
       .optional()
       .describe('Maximum candidates to return (default 30).'),
+    rescan: rescanParam,
   },
-  async ({ targetPath, minSizeMb, limit }) => {
-    try {
-      const res = await handleClutterHunt(
+  async ({ targetPath, minSizeMb, limit, rescan }, extra) => {
+    return runTool('wiztree_clutter_hunt', rescan, extra, (control) =>
+      handleClutterHunt(
         wiztree,
         targetPath || process.env.USERPROFILE || 'C:\\Users',
         minSizeMb ?? 20,
-        limit ?? 30
-      );
-      return {
-        content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
-      };
-    } catch (err: any) {
-      return {
-        isError: true,
-        content: [{ type: 'text', text: `Error in wiztree_clutter_hunt: ${err.message}` }],
-      };
-    }
+        limit ?? 30,
+        control
+      )
+    );
   }
 );
 
@@ -193,19 +206,12 @@ server.tool(
       .number()
       .optional()
       .describe('Maximum number of extension groups to return (default 15).'),
+    rescan: rescanParam,
   },
-  async ({ targetPath, limit }) => {
-    try {
-      const res = await handleExtensionStats(wiztree, targetPath, limit ?? 15);
-      return {
-        content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
-      };
-    } catch (err: any) {
-      return {
-        isError: true,
-        content: [{ type: 'text', text: `Error in wiztree_extension_stats: ${err.message}` }],
-      };
-    }
+  async ({ targetPath, limit, rescan }, extra) => {
+    return runTool('wiztree_extension_stats', rescan, extra, (control) =>
+      handleExtensionStats(wiztree, targetPath, limit ?? 15, control)
+    );
   }
 );
 
@@ -227,30 +233,31 @@ server.tool(
       .number()
       .optional()
       .describe('Maximum files to return (default 25).'),
+    rescan: rescanParam,
   },
-  async ({ targetPath, minSizeMb, daysOld, limit }) => {
-    try {
-      const res = await handleStaleFiles(
+  async ({ targetPath, minSizeMb, daysOld, limit, rescan }, extra) => {
+    return runTool('wiztree_find_stale', rescan, extra, (control) =>
+      handleStaleFiles(
         wiztree,
         targetPath,
         minSizeMb ?? 100,
         daysOld ?? 90,
-        limit ?? 25
-      );
-      return {
-        content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
-      };
-    } catch (err: any) {
-      return {
-        isError: true,
-        content: [{ type: 'text', text: `Error in wiztree_find_stale: ${err.message}` }],
-      };
-    }
+        limit ?? 25,
+        control
+      )
+    );
   }
 );
 
 // Connect via stdio
 async function main() {
+  removeOrphanedExports();
+
+  const stop = () => wiztree.shutdown().finally(() => process.exit(0));
+  process.stdin.once('close', stop);
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

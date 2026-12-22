@@ -1,26 +1,22 @@
-import { WizTreeService } from '../wiztree.js';
+import { ScanControl, WizTreeService } from '../wiztree.js';
 import { formatBytes } from '../utils.js';
 import * as path from 'path';
 
 export async function handleExtensionStats(
   wiztree: WizTreeService,
   targetPath: string,
-  limit: number = 15
+  limit: number = 15,
+  control: ScanControl = {}
 ) {
   const normPath = targetPath.trim();
 
-  const records = await wiztree.scan({
-    targetPath: normPath,
-    exportFiles: true,
-    exportFolders: false,
-    sortBy: 1,
-  });
-
   const extMap = new Map<string, { size: number; count: number }>();
   let totalBytes = 0;
+  let totalFiles = 0;
 
-  for (const r of records) {
-    if (r.isFolder) continue;
+  const { scannedAt } = await wiztree.scan({ ...control, targetPath: normPath }, (r) => {
+    if (r.isFolder) return;
+    totalFiles++;
     const ext = path.extname(r.fileName).toLowerCase() || '[no_extension]';
     totalBytes += r.sizeBytes;
 
@@ -28,7 +24,7 @@ export async function handleExtensionStats(
     current.size += r.sizeBytes;
     current.count += 1;
     extMap.set(ext, current);
-  }
+  });
 
   const sorted = Array.from(extMap.entries())
     .map(([ext, data]) => ({
@@ -42,8 +38,9 @@ export async function handleExtensionStats(
     .slice(0, limit);
 
   return {
+    scannedAt,
     scannedPath: normPath,
-    totalFilesScanned: records.filter((r) => !r.isFolder).length,
+    totalFilesScanned: totalFiles,
     totalSizeBytes: totalBytes,
     totalSizeFormatted: formatBytes(totalBytes),
     extensions: sorted,

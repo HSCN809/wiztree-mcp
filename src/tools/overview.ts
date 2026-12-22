@@ -1,20 +1,19 @@
-import { WizTreeService } from '../wiztree.js';
+import { ScanControl, WizTreeService } from '../wiztree.js';
+import { WizTreeRecord } from '../types.js';
 import { formatBytes } from '../utils.js';
 
 export async function handleOverview(
   wiztree: WizTreeService,
-  drive: string = 'C:'
+  drive: string = 'C:',
+  control: ScanControl = {}
 ) {
   const normDrive = drive.trim().toUpperCase().replace(/[:\/\\]+$/, '');
   const driveArg = `${normDrive}:`;
 
   // Single scan with depth 1 gives drive summary AND top root folders
-  const records = await wiztree.scan({
-    targetPath: driveArg,
-    maxDepth: 1,
-    exportFiles: false,
-    exportFolders: true,
-    sortBy: 1,
+  const records: WizTreeRecord[] = [];
+  const { scannedAt } = await wiztree.scan({ ...control, targetPath: driveArg, maxDepth: 1 }, (r) => {
+    if (r.isFolder) records.push(r);
   });
 
   if (records.length === 0) {
@@ -57,6 +56,7 @@ export async function handleOverview(
     });
 
   return {
+    scannedAt,
     drive: summary,
     topRootFolders: rootItems,
     hint: 'Use wiztree_drill_down or wiztree_clutter_hunt on any suspicious folder to explore further.',

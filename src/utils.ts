@@ -7,29 +7,43 @@ export function formatBytes(bytes: number): string {
   return `${val} ${sizes[i]}`;
 }
 
-export function parseCsvLine(line: string): string[] {
-  const result: string[] = [];
-  let current = '';
-  let inQuotes = false;
+/**
+ * Matches paths the way WizTree's own /filter does: case-insensitive patterns separated by "|".
+ * A pattern with wildcards must match up to the end of the path; plain text may appear anywhere.
+ * Unlike WizTree, a space is literal: WizTree reads "*\Common Files\*" as two patterns and hides unrelated files.
+ */
+export function createPathFilter(patterns: string): (filePath: string) => boolean {
+  const sources = patterns
+    .replace(/"/g, '')
+    .split('|')
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => {
+      const source = p
+        .replace(/[.+^${}()[\]\\]/g, '\\$&')
+        .replace(/^\*+/, '') // redundant and quadratic: the start of the path is not anchored
+        .replace(/\*+/g, '.*')
+        .replace(/\?/g, '.');
+      return /[*?]/.test(p) ? `${source}$` : source;
+    });
+  const regex = new RegExp(sources.join('|'), 'i');
+  return (filePath) => regex.test(filePath);
+}
 
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i];
-    if (char === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (char === ',' && !inQuotes) {
-      result.push(current);
-      current = '';
-    } else {
-      current += char;
-    }
+/** Keeps only the largest items in memory while records are streamed. */
+export class LargestItems<T extends { sizeBytes: number }> {
+  private items: T[] = [];
+
+  constructor(private readonly limit: number) {}
+
+  add(item: T): void {
+    this.items.push(item);
+    if (this.items.length >= this.limit * 2 + 1000) this.items = this.toArray();
   }
-  result.push(current);
-  return result;
+
+  toArray(): T[] {
+    return this.items.sort((a, b) => b.sizeBytes - a.sizeBytes).slice(0, this.limit);
+  }
 }
 
 export function daysBetween(dateStr: string): number {
