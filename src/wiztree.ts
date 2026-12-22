@@ -369,7 +369,6 @@ export class WizTreeService {
         modified: cols[2] || '',
         created: parseDate(column('CREATEDDATE')),
         accessed: parseDate(column('LASTACCESSDATE')),
-        attributes,
         files: Number(cols[4]) || 0,
         folders: Number(cols[5]) || 0,
         isFolder,

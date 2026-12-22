@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -18,6 +19,8 @@ test('the server starts without WizTree and validates its input', async (t) => {
       args: ['--import', override, 'node_modules/.cache/test/index.js'],
     })
   );
+
+  assert.equal(client.getServerVersion().version, JSON.parse(fs.readFileSync('package.json', 'utf-8')).version);
 
   const { tools } = await client.listTools();
   assert.equal(tools.length, 7);

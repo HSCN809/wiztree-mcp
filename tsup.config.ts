@@ -1,4 +1,5 @@
 import { defineConfig } from 'tsup';
+import { version } from './package.json';
 
 export default defineConfig({
   entry: ['src/index.ts'],
@@ -10,4 +11,5 @@ export default defineConfig({
     js: '#!/usr/bin/env node',
   },
   shims: true,
+  define: { __VERSION__: JSON.stringify(version) },
 });

@@ -4,6 +4,12 @@
   "description": "High-performance Model Context Protocol (MCP) server for WizTree with autonomous disk forensics and multi-IDE auto-installer",
   "type": "module",
   "main": "./dist/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "os": [
+    "win32"
+  ],
   "bin": {
     "wiztree-mcp": "./dist/index.js"
   },

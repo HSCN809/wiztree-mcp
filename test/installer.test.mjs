@@ -1,4 +1,4 @@
-import { test, beforeEach, afterEach } from 'node:test';
+import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,18 +10,19 @@ const ENV_KEYS = ['USERPROFILE', 'HOME', 'APPDATA'];
 const savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
 let home;
 
-beforeEach((t) => {
+beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'wiztree-installer-'));
   process.env.USERPROFILE = home;
   process.env.HOME = home;
   process.env.APPDATA = path.join(home, 'AppData', 'Roaming');
   // Guards the real configs of whoever runs the tests.
   for (const target of getClientTargets()) assert.ok(target.configPath.startsWith(home));
-  t.mock.method(console, 'log', () => {});
-  t.mock.method(console, 'error', () => {});
+  mock.method(console, 'log', () => {});
+  mock.method(console, 'error', () => {});
 });
 
 afterEach(() => {
+  mock.restoreAll();
   for (const key of ENV_KEYS) {
     if (savedEnv[key] === undefined) delete process.env[key];
     else process.env[key] = savedEnv[key];

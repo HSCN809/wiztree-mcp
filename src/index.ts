@@ -15,6 +15,8 @@ import { handleStaleFiles } from './tools/stale_files.js';
 import { handleListDrives } from './tools/list_drives.js';
 import { installMcp, uninstallMcp } from './installer.js';
 
+declare const __VERSION__: string; // filled in from package.json by tsup.config.ts
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -36,7 +38,7 @@ if (args.includes('uninstall')) {
 const wiztree = new WizTreeService();
 const server = new McpServer({
   name: 'wiztree-mcp',
-  version: '1.0.0',
+  version: __VERSION__,
 });
 
 const limitParam = z.number().int().min(1).max(100).optional();

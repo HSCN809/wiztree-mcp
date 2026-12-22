@@ -4,17 +4,19 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![GitHub Repository](https://img.shields.io/badge/GitHub-HSCN809%2Fwiztree--mcp-black)](https://github.com/HSCN809/wiztree-mcp)
 
-> **Autonomous Disk Forensics & Storage Cleanup MCP Server for AI Coding Assistants**  
-> Powered by [WizTree](https://diskanalyzer.com/) high-speed NTFS MFT engine.
+> **Disk Analysis & Storage Cleanup MCP Server for AI Coding Assistants**  
+> Powered by [WizTree](https://diskanalyzer.com/).
 
-An ultra-fast Model Context Protocol (MCP) server that empowers AI agents to inspect, drill down, hunt for storage clutter, and recommend confident disk cleanup actions in seconds.
+A Model Context Protocol (MCP) server that lets AI agents see what fills your disk, explore folders, and find cleanup candidates. It only reads file names, sizes and dates; it never opens, changes or deletes your files.
 
 ---
 
 ## ⚡ Highlights
 
-- **MFT Speed:** Leverages WizTree's native C++ MFT scanner (scans millions of files in 1–2 seconds).
-- **Zero Python Requirement:** Built on TypeScript + Node.js (v20+). Lightweight single bundle (`dist/index.js`, ~29 KB).
+- **One Scan, Many Questions:** The first scan of a large drive can take a few minutes. Its result is reused for 10 minutes, so follow-up questions about the same drive or its folders take seconds.
+- **Optional Fast Scan:** With your approval in a Windows administrator prompt, WizTree reads the NTFS file table (MFT) directly.
+- **Low Memory Use:** Scan results are streamed, so drives with millions of files are fine.
+- **Zero Python Requirement:** Built on TypeScript + Node.js (v20+). Lightweight single bundle (`dist/index.js`).
 - **One-Command Auto-Installer:** Connects across **8 AI clients** in seconds:
   * **Antigravity** (`~/.gemini/config/mcp_config.json`)
   * **Cursor** (`~/.cursor/mcp.json`)
@@ -24,8 +26,8 @@ An ultra-fast Model Context Protocol (MCP) server that empowers AI agents to ins
   * **Codex** (`~/.codex/config.toml`)
   * **Z Code** (`~/.zcode/cli/config.json`)
   * **Command Code** (`~/.commandcode/mcp.json`)
-- **Autonomous Clutter Hunter (`wiztree_clutter_hunt`):** Identifies rebuildable dev artifacts (`node_modules`, build caches), OS temp/crash dumps, and high-file-density cluster hogs.
-- **AI-Driven Confidence Scoring:** Delivers rich metadata (age, category, file count, rebuildability) so your AI model dynamically assesses and suggests confidence-rated deletions.
+- **Clutter Candidates (`wiztree_clutter_hunt`):** Lists `node_modules`, package caches, build outputs, temp data, old installers and folders with very many small files.
+- **Evidence, Not Verdicts:** Candidates are selected by name and come with sizes, dates and nearby files. Your AI interprets them and should ask you before anything is deleted.
 
 ---
 
@@ -50,7 +52,7 @@ npx wiztree-mcp install
 ```
 *(Or with automatic prompt confirmation: `npx -y wiztree-mcp install`)*
 
-This command automatically discovers all installed AI tools on your system and writes the appropriate configuration for each.
+This command finds the AI tools installed on your system and registers the server in each one's configuration. Before a file is changed, its previous version is saved next to it as `.bak`. A configuration file that cannot be read is left untouched and reported.
 
 ---
 
@@ -106,12 +108,25 @@ node dist/index.js uninstall
 
 | Tool | Parameters | Description |
 | :--- | :--- | :--- |
+| **`wiztree_list_drives`** | – | Local drives with capacity, free space and the time of the last full scan. Does not scan. |
 | **`wiztree_overview`** | `drive="C:"` | High-level disk capacity, free space, and largest top-level root folders. |
 | **`wiztree_drill_down`** | `folderPath, depth=1, limit=20` | Explore subfolders and files level-by-level with sizes and item counts. |
-| **`wiztree_top_files`** | `targetPath, minSizeMb=50, filter, limit=25` | Pinpoint the heaviest files matching patterns (e.g. `*.iso\|*.mp4`). |
-| **`wiztree_clutter_hunt`** | `targetPath, minSizeMb=20, limit=30` | Autonomous hunter for `node_modules`, package caches, build folders, and crash dumps. |
+| **`wiztree_top_files`** | `targetPath, minSizeMb=50, filter, filterExclude, limit=25` | Pinpoint the heaviest files matching patterns (e.g. `*.iso\|*.mp4`). |
+| **`wiztree_clutter_hunt`** | `targetPath, minSizeMb=20, limit=30, filterExclude` | Cleanup candidates: `node_modules`, package caches, build folders, temp data, old installers. |
 | **`wiztree_extension_stats`**| `targetPath, limit=15` | Breakdown of disk consumption by file extension. |
-| **`wiztree_find_stale`** | `targetPath, minSizeMb=100, daysOld=90` | Identifies forgotten large files untouched for months. |
+| **`wiztree_find_stale`** | `targetPath, minSizeMb=100, daysOld=90, limit=25, filterExclude` | Large files neither modified nor accessed for months, with created, modified and last accessed dates. |
+
+Every scanning tool also accepts:
+
+- `rescan=true`: scan again instead of reusing a result up to 10 minutes old, for example after deleting files.
+- `fastScan=true`: read the file table of the whole NTFS drive as administrator. Windows asks for your approval. A fast scan cannot be stopped once it has started.
+
+Notes:
+
+- Only folders on local drives are scanned; network paths are rejected.
+- `limit` is 1–100. Totals always cover every match, including those not shown.
+- `filter` and `filterExclude` take patterns separated by `|`, such as `*.iso|*\Backup\*`.
+- The scan result is a temporary file that can reach several hundred MB on a large drive. It is deleted after 10 minutes or when the server exits.
 
 ---
 
