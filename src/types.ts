@@ -8,6 +8,7 @@ export interface WizTreeRecord {
   files: number;
   folders: number;
   isFolder: boolean;
+  isSystem: boolean; // Windows marks the item as part of the system
   driveCapacity?: number;
   freeSpace?: number;
   usedSpace?: number;

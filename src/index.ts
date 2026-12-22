@@ -9,7 +9,6 @@ import { removeOrphanedExports, ScanControl, WizTreeService } from './wiztree.js
 import { handleOverview } from './tools/overview.js';
 import { handleDrillDown } from './tools/drill_down.js';
 import { handleTopFiles } from './tools/top_files.js';
-import { handleClutterHunt } from './tools/clutter_hunt.js';
 import { handleExtensionStats } from './tools/extension_stats.js';
 import { handleStaleFiles } from './tools/stale_files.js';
 import { handleListDrives } from './tools/list_drives.js';
@@ -176,41 +175,7 @@ server.tool(
   }
 );
 
-// Tool 4: Clutter Hunt (Agentic Storage Cleanup)
-server.tool(
-  'wiztree_clutter_hunt',
-  'List cleanup candidates: folders named like dependencies, caches, build outputs or temp data, folders with very many small files, and old installers. Candidates are selected by name only, so judge them by the returned metadata and ask the user before deleting anything.',
-  {
-    targetPath: z
-      .string()
-      .optional()
-      .describe('Target folder to hunt inside (e.g. "C:\\Users" or "C:\\Projects"). Defaults to the current user folder.'),
-    minSizeMb: z
-      .number()
-      .min(0)
-      .optional()
-      .describe('Minimum size threshold in MB for clutter items (default 20 MB).'),
-    limit: limitParam.describe('Maximum candidates to return (default 30).'),
-    filterExclude: filterExcludeParam,
-    rescan: rescanParam,
-    fastScan: fastScanParam,
-  },
-  readOnly,
-  async ({ targetPath, minSizeMb, limit, filterExclude, rescan, fastScan }, extra) => {
-    return runTool('wiztree_clutter_hunt', { rescan, fastScan }, extra, (control) =>
-      handleClutterHunt(
-        wiztree,
-        targetPath || process.env.USERPROFILE || 'C:\\Users',
-        minSizeMb ?? 20,
-        limit ?? 30,
-        filterExclude,
-        control
-      )
-    );
-  }
-);
-
-// Tool 5: Extension Stats
+// Tool 4: Extension Stats
 server.tool(
   'wiztree_extension_stats',
   'Analyze storage consumption grouped by file extension to discover which file types consume the most space in a given path.',
@@ -228,24 +193,24 @@ server.tool(
   }
 );
 
-// Tool 6: Stale Files
+// Tool 5: Stale Files
 server.tool(
   'wiztree_find_stale',
-  'Locate large files that were neither modified nor accessed for a given number of days, with their created, modified and last accessed dates.',
+  'Find what has not been used for a long time, for cleanup: checks every file in every subfolder and reports folders whose files are all stale, folders with some stale files, and the largest stale files. Stale means neither modified nor accessed for daysOld days. This is measured from dates only and does not mean that something is safe to delete. Look into the results with wiztree_drill_down, tell the user what each one seems to be, suggest what to check or clean up next, and ask before deleting anything. A normal scan leaves out folders that Windows protects.',
   {
-    targetPath: z.string().describe('Target folder to search inside (e.g. "C:\\Users\\User").'),
+    targetPath: z.string().describe('Drive or folder to search (e.g. "C:\\" or "C:\\Users\\User").'),
     minSizeMb: z
       .number()
       .min(0)
       .optional()
-      .describe('Minimum size threshold in MB (default 100 MB).'),
+      .describe('Minimum size in MB for the list of single files (default 100 MB). Folders always count files of any size.'),
     daysOld: z
       .number()
       .int()
       .min(0)
       .optional()
       .describe('Minimum days since both the last modification and the last access (default 90).'),
-    limit: limitParam.describe('Maximum files to return (default 25).'),
+    limit: limitParam.describe('Maximum folders and maximum files to return (default 25 each).'),
     filterExclude: filterExcludeParam,
     rescan: rescanParam,
     fastScan: fastScanParam,
@@ -266,7 +231,7 @@ server.tool(
   }
 );
 
-// Tool 7: List Drives
+// Tool 6: List Drives
 server.tool(
   'wiztree_list_drives',
   'List the local drives of this PC with type, file system, capacity and free space, and when each was last scanned in full. Does not scan anything.',

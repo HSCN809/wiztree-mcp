@@ -57,6 +57,6 @@ export async function handleOverview(
     drive: summary,
     topRootFolders: rootItems,
     rootFoldersNotShown: largest.notShown(),
-    hint: 'Use wiztree_drill_down or wiztree_clutter_hunt on any suspicious folder to explore further.',
+    hint: 'Use wiztree_drill_down to see what is inside a folder, or wiztree_find_stale to see what has not been used for a long time.',
   };
 }

@@ -7,7 +7,7 @@
 > **Disk Analysis & Storage Cleanup MCP Server for AI Coding Assistants**  
 > Powered by [WizTree](https://diskanalyzer.com/).
 
-A Model Context Protocol (MCP) server that lets AI agents see what fills your disk, explore folders, and find cleanup candidates. It only reads file names, sizes and dates; it never opens, changes or deletes your files.
+A Model Context Protocol (MCP) server that lets AI agents see what fills your disk, explore folders, and find what has not been used for a long time. It only reads file names, sizes and dates; it never opens, changes or deletes your files.
 
 ---
 
@@ -26,8 +26,8 @@ A Model Context Protocol (MCP) server that lets AI agents see what fills your di
   * **Codex** (`~/.codex/config.toml`)
   * **Z Code** (`~/.zcode/cli/config.json`)
   * **Command Code** (`~/.commandcode/mcp.json`)
-- **Clutter Candidates (`wiztree_clutter_hunt`):** Lists `node_modules`, package caches, build outputs, temp data, old installers and folders with very many small files.
-- **Evidence, Not Verdicts:** Candidates are selected by name and come with sizes, dates and nearby files. Your AI interprets them and should ask you before anything is deleted.
+- **Unused Folders and Files (`wiztree_find_stale`):** Checks every file in every subfolder and reports folders that are entirely unused, folders with some unused files, and the largest unused files.
+- **Evidence, Not Verdicts:** Results come from sizes and dates, not from a built-in list of folder names. Your AI interprets them and should ask you before anything is deleted.
 
 ---
 
@@ -112,9 +112,8 @@ node dist/index.js uninstall
 | **`wiztree_overview`** | `drive="C:"` | High-level disk capacity, free space, and largest top-level root folders. |
 | **`wiztree_drill_down`** | `folderPath, depth=1, limit=20` | Explore subfolders and files level-by-level with sizes and item counts. |
 | **`wiztree_top_files`** | `targetPath, minSizeMb=50, filter, filterExclude, limit=25` | Pinpoint the heaviest files matching patterns (e.g. `*.iso\|*.mp4`). |
-| **`wiztree_clutter_hunt`** | `targetPath, minSizeMb=20, limit=30, filterExclude` | Cleanup candidates: `node_modules`, package caches, build folders, temp data, old installers. |
 | **`wiztree_extension_stats`**| `targetPath, limit=15` | Breakdown of disk consumption by file extension. |
-| **`wiztree_find_stale`** | `targetPath, minSizeMb=100, daysOld=90, limit=25, filterExclude` | Large files neither modified nor accessed for months, with created, modified and last accessed dates. |
+| **`wiztree_find_stale`** | `targetPath, minSizeMb=100, daysOld=90, limit=25, filterExclude` | Folders and files neither modified nor accessed for `daysOld` days. Folders count files of any size; `minSizeMb` applies only to the list of single files. |
 
 Every scanning tool also accepts:
 
@@ -124,6 +123,7 @@ Every scanning tool also accepts:
 Notes:
 
 - Only folders on local drives are scanned; network paths are rejected.
+- A normal scan leaves out folders that Windows protects; a fast scan includes them.
 - `limit` is 1–100. Totals always cover every match, including those not shown.
 - `filter` and `filterExclude` take patterns separated by `|`, such as `*.iso|*\Backup\*`.
 - The scan result is a temporary file that can reach several hundred MB on a large drive. It is deleted after 10 minutes or when the server exits.
@@ -133,9 +133,9 @@ Notes:
 ## 🤖 Example Prompts for Your AI
 
 - *"Take an X-ray of my C: drive and show the top storage-consuming directories."*
-- *"Hunt down dormant node_modules and stale build artifacts across my projects, and rank them with confidence scores."*
+- *"Find folders on my C: drive that I have not used for six months, and tell me what each one is."*
 - *"Inspect my Downloads folder for files over 100 MB untouched for 90 days, and break down storage by file extension."*
-- *"Scan C:\Users for clutter and suggest safe cleanup targets with reclaimable space estimates."*
+- *"Go through C:\Users for things I no longer use, and ask me about each one before suggesting a cleanup."*
 
 ---
 

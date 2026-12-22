@@ -372,6 +372,7 @@ export class WizTreeService {
         files: Number(cols[4]) || 0,
         folders: Number(cols[5]) || 0,
         isFolder,
+        isSystem: (attributes & 4) !== 0,
       };
 
       if (isTarget) {

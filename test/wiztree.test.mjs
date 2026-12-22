@@ -11,7 +11,6 @@ import { handleDrillDown } from '../node_modules/.cache/test/tools/drill_down.js
 import { handleTopFiles } from '../node_modules/.cache/test/tools/top_files.js';
 import { handleExtensionStats } from '../node_modules/.cache/test/tools/extension_stats.js';
 import { handleStaleFiles } from '../node_modules/.cache/test/tools/stale_files.js';
-import { handleClutterHunt } from '../node_modules/.cache/test/tools/clutter_hunt.js';
 
 const MB = 1024 * 1024;
 const OLD = '2020.01.01 10:00:00';
@@ -95,13 +94,11 @@ test('all tools share one scan, subfolders included', async () => {
   assert.equal(allStats.extensions.at(-1).extension, '[no_extension]');
 
   const stale = await handleStaleFiles(service, 'C:\\Users', 100);
-  assert.equal(stale.totalMatches.count, 2);
-
-  const clutter = await handleClutterHunt(service, 'C:\\Users');
-  assert.deepEqual(clutter.candidates.map((c) => c.category), ['installer_leftover', 'node_modules']);
+  assert.equal(stale.largeFiles.length, 2);
+  assert.equal(stale.allStaleFiles.count, 4);
 
   assert.deepEqual(started, ['C:']);
-  assert.equal(clutter.scannedAt, overview.scannedAt);
+  assert.equal(stale.scannedAt, overview.scannedAt);
   await service.shutdown();
   assert.ok(!fs.existsSync(files[0]));
 });
@@ -236,55 +233,56 @@ test('a file counts as stale only when both dates are old', async () => {
       file('C:\\nodate.bin', 200 * MB, NO_DATE),
     );
   const tracked = await handleStaleFiles(service, 'C:\\');
-  assert.deepEqual(tracked.files.map((f) => f.path), ['C:\\old.bin', 'C:\\nodate.bin']);
-  assert.equal(tracked.files[0].created, '2019.01.01 10:00:00');
-  assert.equal(tracked.files[1].lastAccessed, undefined);
+  assert.deepEqual(tracked.largeFiles.map((f) => f.path), ['C:\\old.bin', 'C:\\nodate.bin']);
+  assert.equal(tracked.largeFiles[0].created, '2019.01.01 10:00:00');
+  assert.equal(tracked.largeFiles[1].lastAccessed, undefined);
 
   service.isLastAccessTracked = async () => false;
   const untracked = await handleStaleFiles(service, 'C:\\');
-  assert.equal(untracked.totalMatches.count, 3);
+  assert.equal(untracked.allStaleFiles.count, 3);
   assert.match(untracked.staleBasedOn, /modified date only/);
 
   const excluded = await handleStaleFiles(service, 'C:\\', 100, 90, 25, '*opened*');
-  assert.equal(excluded.totalMatches.count, 2);
+  assert.equal(excluded.allStaleFiles.count, 2);
 });
 
-test('clutter hunt reports evidence, counts everything once and gives no verdict', async () => {
+test('stale files are grouped by folder, each file counted once', async () => {
   respond = async () =>
     csvOf(
-      folder('C:\\', 900 * MB, 30000, 9, ',1,1,1,0'),
-      folder('C:\\app\\', 300 * MB, 9000, 3),
-      folder('C:\\app\\node_modules\\', 200 * MB, 8000, 2),
-      folder('C:\\app\\node_modules\\x\\dist\\', 90 * MB, 6000, 0),
-      folder('C:\\app\\dist\\', 50 * MB, 10, 0),
-      folder('C:\\photos\\', 500 * MB, 7000, 1),
-      folder('C:\\photos\\2020\\', 400 * MB, 6000, 0),
-      folder('C:\\distance\\', 40 * MB, 10, 0),
+      folder('C:\\', 1000 * MB, 9, 6, ',1,1,1,0'),
+      folder('C:\\old\\', 300 * MB, 3, 2),
+      folder('C:\\old\\a\\', 200 * MB, 2, 0),
+      file('C:\\old\\a\\1', 100 * MB),
+      file('C:\\old\\a\\2', 100 * MB, '2021.01.01 10:00:00'),
+      folder('C:\\old\\empty\\', 0, 0, 0),
+      file('C:\\old\\3', 100 * MB),
+      folder('C:\\mixed\\', 700 * MB, 5, 2),
+      folder('C:\\mixed\\deep\\', 50 * MB, 1, 0),
+      file('C:\\mixed\\deep\\4', 50 * MB),
+      folder('C:\\mixed\\used\\', 600 * MB, 1, 0),
+      file('C:\\mixed\\used\\5', 600 * MB, recent),
+      file('C:\\mixed\\6', 20 * MB),
+      file('C:\\mixed\\7', 20 * MB),
+      file('C:\\mixed\\8', 10 * MB, OLD, recent),
+      file('C:\\$sys', 1).replace(',32,', ',6,'),
     );
-  const res = await handleClutterHunt(service, 'C:\\', 20, 2);
-  assert.equal(res.totalMatches.count, 3);
-  assert.equal(res.totalMatches.sizeBytes, 750 * MB);
-  assert.equal(res.notShown.sizeBytes, 50 * MB);
-  assert.equal(res.byCategory.build_artifact.count, 1);
-  assert.deepEqual(res.candidates.map((c) => [c.path, c.matchedBy]), [
-    ['C:\\photos\\', '5000+ files in under 1 GB'],
-    ['C:\\app\\node_modules\\', 'folder name node_modules'],
+  const res = await handleStaleFiles(service, 'C:\\', 0);
+  assert.deepEqual(res.folders.map((f) => [f.path, f.stale.split(' ')[0], f.staleFileCount, f.otherFilesDirectlyInFolder]), [
+    ['C:\\old\\', 'entire', 3, undefined],
+    ['C:\\mixed\\deep\\', 'entire', 1, undefined],
+    ['C:\\mixed\\', 'only', 2, 1],
+    ['C:\\', 'only', 1, 0],
   ]);
-  assert.ok(!('lastAccessed' in res.candidates[0]), 'scanning changes the access date of folders');
-  assert.doesNotMatch(JSON.stringify(res), /rebuildable|guidance|safe/i);
+  assert.equal(res.folders[0].newestAccessed, '2021.01.01 10:00:00');
+  assert.equal(res.folders.reduce((sum, f) => sum + f.sizeBytes, 0), res.allStaleFiles.sizeBytes);
+  assert.deepEqual(res.largeFiles.filter((f) => f.markedAsSystem).map((f) => f.path), ['C:\\$sys']);
 
-  const excluded = await handleClutterHunt(service, 'C:\\', 20, 30, '*\\node_modules\\*|*\\photos\\*');
-  assert.deepEqual(excluded.candidates.map((c) => c.path), ['C:\\app\\dist\\']);
-});
+  const whole = await handleStaleFiles(service, 'C:\\old');
+  assert.deepEqual(whole.folders.map((f) => f.path), ['C:\\old\\']);
 
-test('nearby files are listed next to a candidate folder', async (t) => {
-  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'wiztree-nearby-'));
-  t.after(() => fs.rmSync(project, { recursive: true }));
-  fs.writeFileSync(path.join(project, 'package.json'), '');
-  fs.mkdirSync(path.join(project, 'node_modules'));
-  respond = async () => csvOf(folder(`${project}\\`, 90 * MB, 9, 1), folder(`${project}\\node_modules\\`, 90 * MB, 9, 0));
-  const res = await handleClutterHunt(service, project);
-  assert.deepEqual(res.candidates[0].nearbyFiles, ['package.json']);
+  // Deleting C:\\old\\a would also delete the excluded file.
+  const excluded = await handleStaleFiles(service, 'C:\\old', 0, 90, 25, '*\\2');
+  assert.ok(excluded.folders.every((f) => f.stale.startsWith('only')));
 });
 
 test('only existing folders on local drives are scanned', async () => {
