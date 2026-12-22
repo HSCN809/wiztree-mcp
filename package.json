@@ -17,6 +17,7 @@
     "watch": "tsup --watch",
     "serve": "node dist/index.js",
     "typecheck": "tsc --noEmit",
+    "test": "node --test",
     "prepublishOnly": "npm run build"
   },
   "repository": {

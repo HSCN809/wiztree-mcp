@@ -56,39 +56,75 @@ export function getClientTargets(): ClientTarget[] {
   ];
 }
 
+function readConfig(filePath: string): string {
+  // Windows editors may save a BOM, which JSON.parse rejects.
+  return fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf-8').replace(/^\uFEFF/, '') : '';
+}
+
+function parseJsonConfig(filePath: string): any {
+  const raw = readConfig(filePath);
+  if (!raw.trim()) return {};
+
+  let config: any;
+  try {
+    config = JSON.parse(raw);
+  } catch {
+    // The parser message quotes file content, which may include secrets.
+    throw new Error(`${filePath} is not valid JSON. File left unchanged.`);
+  }
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error(`${filePath} is not a JSON object. File left unchanged.`);
+  }
+  return config;
+}
+
+function writeConfig(filePath: string, content: string): void {
+  if (fs.existsSync(filePath)) {
+    if (fs.readFileSync(filePath, 'utf-8') === content) return;
+    fs.copyFileSync(filePath, `${filePath}.bak`);
+  }
+  fs.writeFileSync(filePath, content, 'utf-8');
+}
+
+function isInstalled(target: ClientTarget): boolean {
+  if (fs.existsSync(target.configPath)) return true;
+  // Claude Code keeps its config directly in the home folder, which always exists.
+  const dir = target.handler === 'claudeCode' ? path.join(os.homedir(), '.claude') : path.dirname(target.configPath);
+  return fs.existsSync(dir);
+}
+
 function updateTomlCodex(filePath: string, serverEntryPath: string, remove: boolean): boolean {
-  if (!fs.existsSync(filePath)) return false;
-  const raw = fs.readFileSync(filePath, 'utf-8');
-  const lines = raw.split(/\r?\n/);
-  const filtered: string[] = [];
+  const raw = readConfig(filePath);
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+  const kept: string[] = [];
   let inWiztreeSection = false;
+  let found = false;
 
-  for (const line of lines) {
+  for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
-    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-      if (trimmed === '[mcp_servers.wiztree]') {
-        inWiztreeSection = true;
-        continue;
-      } else {
-        inWiztreeSection = false;
-      }
+    if (trimmed.startsWith('[')) {
+      inWiztreeSection = /^\[\s*mcp_servers\s*\.\s*(["']?)wiztree\1\s*[.\]]/.test(trimmed);
+      found ||= inWiztreeSection;
     }
 
-    if (inWiztreeSection || trimmed.includes('wiztree-mcp')) {
-      continue;
-    }
+    // Comments are kept: they may describe the section that follows.
+    if (inWiztreeSection && !trimmed.startsWith('#')) continue;
 
-    filtered.push(line);
+    kept.push(line);
   }
 
-  let content = filtered.join('\n').trimEnd() + '\n';
+  if (remove && !found) return false;
+
+  let content = kept.join(eol).trimEnd();
+  if (content) content += eol;
 
   if (!remove) {
     const escapedPath = serverEntryPath.replace(/\\/g, '\\\\');
-    content += `\n[mcp_servers.wiztree]\ncommand = "node"\nargs = [ "${escapedPath}" ]\n`;
+    if (content) content += eol;
+    content += ['[mcp_servers.wiztree]', 'command = "node"', `args = [ "${escapedPath}" ]`, ''].join(eol);
   }
 
-  fs.writeFileSync(filePath, content, 'utf-8');
+  writeConfig(filePath, content);
   return true;
 }
 
@@ -101,12 +137,13 @@ export function installMcp(serverEntryPath: string): void {
 
   for (const target of targets) {
     try {
-      const dir = path.dirname(target.configPath);
-      const isExisting = fs.existsSync(target.configPath) || fs.existsSync(dir);
+      if (!isInstalled(target)) {
+        console.log(`[SKIP] ${target.name} not found`);
+        continue;
+      }
 
       // Handle Codex (TOML)
       if (target.handler === 'codexToml') {
-        if (!isExisting) continue;
         updateTomlCodex(target.configPath, serverEntryPath, false);
         console.log(`[OK] Registered to ${target.name}: ${target.configPath}`);
         installedCount++;
@@ -114,23 +151,7 @@ export function installMcp(serverEntryPath: string): void {
       }
 
       // Handle JSON configs
-      if (!isExisting && !['Antigravity', 'Cursor', 'Claude Desktop', 'Command Code'].includes(target.name)) {
-        continue;
-      }
-
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-
-      let config: any = {};
-      if (fs.existsSync(target.configPath)) {
-        try {
-          const raw = fs.readFileSync(target.configPath, 'utf-8');
-          config = JSON.parse(raw);
-        } catch {
-          config = {};
-        }
-      }
+      const config = parseJsonConfig(target.configPath);
 
       switch (target.handler) {
         case 'mcpServers':
@@ -169,7 +190,7 @@ export function installMcp(serverEntryPath: string): void {
           break;
       }
 
-      fs.writeFileSync(target.configPath, JSON.stringify(config, null, 2), 'utf-8');
+      writeConfig(target.configPath, JSON.stringify(config, null, 2));
       console.log(`[OK] Registered to ${target.name}: ${target.configPath}`);
       installedCount++;
     } catch (err: any) {
@@ -190,14 +211,13 @@ export function uninstallMcp(): void {
 
     try {
       if (target.handler === 'codexToml') {
-        updateTomlCodex(target.configPath, '', true);
+        if (!updateTomlCodex(target.configPath, '', true)) continue;
         console.log(`[OK] Removed from ${target.name}: ${target.configPath}`);
         removedCount++;
         continue;
       }
 
-      const raw = fs.readFileSync(target.configPath, 'utf-8');
-      const config = JSON.parse(raw);
+      const config = parseJsonConfig(target.configPath);
       let modified = false;
 
       if ((target.handler === 'mcpServers' || target.handler === 'claudeCode' || target.handler === 'commandCode') && config.mcpServers?.wiztree) {
@@ -212,7 +232,7 @@ export function uninstallMcp(): void {
       }
 
       if (modified) {
-        fs.writeFileSync(target.configPath, JSON.stringify(config, null, 2), 'utf-8');
+        writeConfig(target.configPath, JSON.stringify(config, null, 2));
         console.log(`[OK] Removed from ${target.name}: ${target.configPath}`);
         removedCount++;
       }
