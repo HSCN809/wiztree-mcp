@@ -93,7 +93,16 @@ function isInstalled(target: ClientTarget): boolean {
   return fs.existsSync(dir);
 }
 
-function updateTomlCodex(filePath: string, serverEntryPath: string, remove: boolean): boolean {
+/** The command that AI clients use to start the server. */
+function launchCommand(serverEntryPath: string): [string, ...string[]] {
+  // npx runs from the npm cache, where the file is gone once the cache is cleaned.
+  // npx itself is a .cmd file, which some clients can only start through cmd.
+  return serverEntryPath.split(/[\\/]/).includes('_npx')
+    ? ['cmd', '/c', 'npx', '-y', 'wiztree-mcp']
+    : ['node', serverEntryPath];
+}
+
+function updateTomlCodex(filePath: string, [command, ...args]: string[], remove: boolean): boolean {
   const raw = readConfig(filePath);
   const eol = raw.includes('\r\n') ? '\r\n' : '\n';
   const kept: string[] = [];
@@ -119,9 +128,8 @@ function updateTomlCodex(filePath: string, serverEntryPath: string, remove: bool
   if (content) content += eol;
 
   if (!remove) {
-    const escapedPath = serverEntryPath.replace(/\\/g, '\\\\');
     if (content) content += eol;
-    content += ['[mcp_servers.wiztree]', 'command = "node"', `args = [ "${escapedPath}" ]`, ''].join(eol);
+    content += ['[mcp_servers.wiztree]', `command = "${command}"`, `args = [ ${args.map((arg) => JSON.stringify(arg)).join(', ')} ]`, ''].join(eol);
   }
 
   writeConfig(filePath, content);
@@ -130,7 +138,9 @@ function updateTomlCodex(filePath: string, serverEntryPath: string, remove: bool
 
 export function installMcp(serverEntryPath: string): void {
   console.log('=== WizTree MCP Multi-Client Installer ===');
-  console.log(`Server entry point: ${serverEntryPath}\n`);
+  const launch = launchCommand(serverEntryPath);
+  const [command, ...args] = launch;
+  console.log(`Server command: ${launch.join(' ')}\n`);
 
   const targets = getClientTargets();
   let installedCount = 0;
@@ -144,7 +154,7 @@ export function installMcp(serverEntryPath: string): void {
 
       // Handle Codex (TOML)
       if (target.handler === 'codexToml') {
-        updateTomlCodex(target.configPath, serverEntryPath, false);
+        updateTomlCodex(target.configPath, launch, false);
         console.log(`[OK] Registered to ${target.name}: ${target.configPath}`);
         installedCount++;
         continue;
@@ -158,8 +168,8 @@ export function installMcp(serverEntryPath: string): void {
         case 'commandCode':
           if (!config.mcpServers) config.mcpServers = {};
           config.mcpServers.wiztree = {
-            command: 'node',
-            args: [serverEntryPath],
+            command,
+            args,
           };
           break;
 
@@ -167,8 +177,8 @@ export function installMcp(serverEntryPath: string): void {
           if (!config.mcpServers) config.mcpServers = {};
           config.mcpServers.wiztree = {
             type: 'stdio',
-            command: 'node',
-            args: [serverEntryPath],
+            command,
+            args,
           };
           break;
 
@@ -176,7 +186,7 @@ export function installMcp(serverEntryPath: string): void {
           if (!config.mcp) config.mcp = {};
           config.mcp.wiztree = {
             type: 'local',
-            command: ['node', serverEntryPath],
+            command: launch,
           };
           break;
 
@@ -184,8 +194,8 @@ export function installMcp(serverEntryPath: string): void {
           if (!config.mcp) config.mcp = {};
           if (!config.mcp.servers) config.mcp.servers = {};
           config.mcp.servers.wiztree = {
-            command: 'node',
-            args: [serverEntryPath],
+            command,
+            args,
           };
           break;
       }
@@ -211,7 +221,7 @@ export function uninstallMcp(): void {
 
     try {
       if (target.handler === 'codexToml') {
-        if (!updateTomlCodex(target.configPath, '', true)) continue;
+        if (!updateTomlCodex(target.configPath, [], true)) continue;
         console.log(`[OK] Removed from ${target.name}: ${target.configPath}`);
         removedCount++;
         continue;

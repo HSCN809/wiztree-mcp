@@ -1,6 +1,6 @@
 {
   "name": "wiztree-mcp",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "MCP server that lets AI assistants find what fills your Windows disk and what you no longer use. Powered by WizTree.",
   "type": "module",
   "main": "./dist/index.js",

@@ -51,6 +51,19 @@ test('invalid JSON is left untouched and other clients still register', () => {
   assert.deepEqual(JSON.parse(read(claude)).mcpServers.wiztree.args, [SERVER]);
 });
 
+test('an install through npx does not point into the npm cache', () => {
+  const claude = write('.claude.json', '{}');
+  const openCode = write('.config/opencode/opencode.json', '{}');
+  const zCode = write('.zcode/cli/config.json', '{}');
+  const codex = write('.codex/config.toml', '');
+  installMcp('C:\\Users\\a\\AppData\\Local\\npm-cache\\_npx\\1f2e\\node_modules\\wiztree-mcp\\dist\\index.js');
+  const args = ['/c', 'npx', '-y', 'wiztree-mcp'];
+  assert.deepEqual(JSON.parse(read(claude)).mcpServers.wiztree, { type: 'stdio', command: 'cmd', args });
+  assert.deepEqual(JSON.parse(read(openCode)).mcp.wiztree.command, ['cmd', ...args]);
+  assert.deepEqual(JSON.parse(read(zCode)).mcp.servers.wiztree, { command: 'cmd', args });
+  assert.equal(read(codex), '[mcp_servers.wiztree]\ncommand = "cmd"\nargs = [ "/c", "npx", "-y", "wiztree-mcp" ]\n');
+});
+
 test('JSON that is not an object is left untouched', () => {
   const cursor = write('.cursor/mcp.json', '[]');
   installMcp(SERVER);
