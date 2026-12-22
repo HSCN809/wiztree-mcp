@@ -132,6 +132,13 @@ Notes:
 
 ## 🤖 Example Prompts for Your AI
 
+How deep your AI looks depends on your prompt. A detailed prompt covers more folders, but takes longer and uses more tokens.
+
+- **Quick look:** *"Help me free up space on my C: drive."*
+- **Full review:** *"Examine my C: drive from start to finish. Start with the folder that has the most unused data and go down through its subfolders one by one. Tell me what each thing is and what happens if I delete it. Ask me when you are not sure. Do not delete anything."*
+
+More examples:
+
 - *"Take an X-ray of my C: drive and show the top storage-consuming directories."*
 - *"Find folders on my C: drive that I have not used for six months, and tell me what each one is."*
 - *"Inspect my Downloads folder for files over 100 MB untouched for 90 days, and break down storage by file extension."*
